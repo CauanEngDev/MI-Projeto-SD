@@ -1,0 +1,958 @@
+diff --git a/driver/doom/COPROC/COPROC.h b/driver/doom/COPROC/COPROC.h
+new file mode 100644
+index 0000000..1702238
+--- /dev/null
++++ b/driver/doom/COPROC/COPROC.h
+@@ -0,0 +1,289 @@
++#ifndef DOOM_COPROC_BACKEND_H
++#define DOOM_COPROC_BACKEND_H
++
++/*
++ * Backend do Doom para o coprocessador grafico da DE1-SoC.
++ *
++ * Este arquivo adapta a API esperada pelo raycaster original a API Assembly
++ * do projeto MI-Projeto-SD. Toda escrita grafica passa por cop_api.h; nao ha
++ * framebuffer acessado diretamente pelo ARM.
++ */
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++#include "cop_api.h"
++#include "input.h"
++
++#define screenWidth  COP_SCREEN_W
++#define screenHeight COP_SCREEN_H
++#define PI 3.14159265358979323846
++
++/* Codigos logicos usados pelo basis.h. Nao sao codigos evdev. */
++#define KEY_W 'W'
++#define KEY_A 'A'
++#define KEY_S 'S'
++#define KEY_D 'D'
++#define MOUSE_LEFT_BUTTON 0
++
++typedef struct {
++    float x;
++    float y;
++} Vector2;
++
++typedef struct {
++    unsigned char r;
++    unsigned char g;
++    unsigned char b;
++    unsigned char a;
++} Color;
++
++/* Mesmas cores RGB utilizadas pelo Raylib no codigo original. */
++#define RED     ((Color){230,  41,  55, 255})
++#define GREEN   ((Color){  0, 228,  48, 255})
++#define BLUE    ((Color){  0, 121, 241, 255})
++#define WHITE   ((Color){255, 255, 255, 255})
++#define BLACK   ((Color){  0,   0,   0, 255})
++#define PURPLE  ((Color){200, 122, 255, 255})
++#define YELLOW  ((Color){253, 249,   0, 255})
++
++/*
++ * Paleta 0:
++ *   0 preto, 1 vermelho, 2 verde, 3 azul, 4 branco, 5 roxo, 6 amarelo;
++ *   7..11 sao as cinco cores sombreadas pelo algoritmo do Doom.
++ * O rasterizador recebe {palette_sel, indice}, nao RGB direto.
++ */
++enum {
++    DOOM_PAL_BLACK = 0,
++    DOOM_PAL_RED,
++    DOOM_PAL_GREEN,
++    DOOM_PAL_BLUE,
++    DOOM_PAL_WHITE,
++    DOOM_PAL_PURPLE,
++    DOOM_PAL_YELLOW,
++    DOOM_PAL_DARK_RED,
++    DOOM_PAL_DARK_GREEN,
++    DOOM_PAL_DARK_BLUE,
++    DOOM_PAL_DARK_WHITE,
++    DOOM_PAL_DARK_YELLOW,
++    DOOM_PAL_COUNT
++};
++
++static const Color doom_palette_colors[DOOM_PAL_COUNT] = {
++    {  0,   0,   0, 255},
++    {230,  41,  55, 255},
++    {  0, 228,  48, 255},
++    {  0, 121, 241, 255},
++    {255, 255, 255, 255},
++    {200, 122, 255, 255},
++    {253, 249,   0, 255},
++    {115,  20,  27, 255},
++    {  0, 114,  24, 255},
++    {  0,  60, 120, 255},
++    {127, 127, 127, 255},
++    {126, 124,   0, 255}
++};
++
++static void *doom_cop_base;
++static input_t doom_input;
++static uint32_t doom_frame_count;
++static bool doom_input_ready;
++static bool doom_backend_error;
++static int doom_last_score = -1;
++
++static unsigned doom_color_index(Color color)
++{
++    unsigned best_index = DOOM_PAL_BLACK;
++    unsigned best_distance = UINT32_MAX;
++    unsigned qr = (unsigned)color.r >> 5;
++    unsigned qg = (unsigned)color.g >> 5;
++    unsigned qb = (unsigned)color.b >> 5;
++
++    for (unsigned i = 0; i < DOOM_PAL_COUNT; ++i) {
++        unsigned pr = (unsigned)doom_palette_colors[i].r >> 5;
++        unsigned pg = (unsigned)doom_palette_colors[i].g >> 5;
++        unsigned pb = (unsigned)doom_palette_colors[i].b >> 5;
++        int dr = (int)qr - (int)pr;
++        int dg = (int)qg - (int)pg;
++        int db = (int)qb - (int)pb;
++        unsigned distance = (unsigned)(dr * dr + dg * dg + db * db);
++        if (distance < best_distance) {
++            best_distance = distance;
++            best_index = i;
++        }
++    }
++    return best_index;
++}
++
++static uint32_t doom_color(Color color)
++{
++    return COP_COLOR(0, doom_color_index(color));
++}
++
++static void doom_backend_fail(const char *operation, int result)
++{
++    fprintf(stderr, "Doom/COPROC: %s falhou (codigo %d).\n", operation, result);
++    doom_backend_error = true;
++}
++
++/* Inicializa MMIO, coprocessador, paleta e dispositivos de entrada. */
++static void InitSystem(void)
++{
++    int result;
++
++    doom_backend_error = false;
++    doom_input_ready = false;
++    doom_cop_base = hps_open();
++    if (!doom_cop_base) {
++        fprintf(stderr, "Doom/COPROC: nao foi possivel mapear a ponte Lightweight.\n");
++        exit(EXIT_FAILURE);
++    }
++
++    result = cop_init(doom_cop_base);
++    if (result != COP_OK) {
++        doom_backend_fail("cop_init (verifique ID, PLL e bitstream)", result);
++        hps_close(doom_cop_base);
++        doom_cop_base = NULL;
++        exit(EXIT_FAILURE);
++    }
++
++    for (uint32_t i = 0; i < DOOM_PAL_COUNT; ++i) {
++        const Color c = doom_palette_colors[i];
++        result = cop_set_palette(doom_cop_base, 0, i,
++                                 COP_RGB(c.r >> 5, c.g >> 5, c.b >> 5));
++        if (result != COP_OK) {
++            doom_backend_fail("cop_set_palette", result);
++            hps_close(doom_cop_base);
++            doom_cop_base = NULL;
++            exit(EXIT_FAILURE);
++        }
++    }
++
++    input_init(&doom_input);
++    int opened = input_open(&doom_input);
++    doom_input_ready = true;
++    if (opened == 0)
++        fprintf(stderr, "Doom/COPROC: nenhum teclado/mouse evdev foi aberto; entrada indisponivel.\n");
++    else
++        fprintf(stderr, "Doom/COPROC: %d dispositivo(s) de entrada aberto(s).\n", opened);
++
++    doom_frame_count = cop_frame_count(doom_cop_base);
++    printf("Doom/COPROC: coprocessador inicializado; framebuffer %ux%u.\n",
++           (unsigned)COP_SCREEN_W, (unsigned)COP_SCREEN_H);
++}
++
++/* A API grafica recebe retangulos preenchidos, com coordenadas inclusivas. */
++static void DrawRectangle(int x, int y, int width, int height, Color color)
++{
++    if (!doom_cop_base || doom_backend_error || width <= 0 || height <= 0)
++        return;
++
++    int x0 = x;
++    int y0 = y;
++    int x1 = x + width - 1;
++    int y1 = y + height - 1;
++
++    /* Recorta antes da conversao para unsigned exigida pela API Assembly. */
++    if (x1 < 0 || y1 < 0 || x0 >= (int)COP_SCREEN_W || y0 >= (int)COP_SCREEN_H)
++        return;
++    if (x0 < 0) x0 = 0;
++    if (y0 < 0) y0 = 0;
++    if (x1 >= (int)COP_SCREEN_W) x1 = (int)COP_SCREEN_W - 1;
++    if (y1 >= (int)COP_SCREEN_H) y1 = (int)COP_SCREEN_H - 1;
++
++    int result = cop_draw_rect(doom_cop_base,
++                               (uint32_t)x0, (uint32_t)y0,
++                               (uint32_t)x1, (uint32_t)y1,
++                               doom_color(color));
++    if (result != COP_OK)
++        doom_backend_fail("cop_draw_rect", result);
++}
++
++static void ClearBackground(Color color)
++{
++    if (!doom_cop_base || doom_backend_error)
++        return;
++    int result = cop_clear_screen(doom_cop_base, doom_color(color));
++    if (result != COP_OK)
++        doom_backend_fail("cop_clear_screen", result);
++}
++
++/* BeginDrawing/EndDrawing preservam o ciclo de quadro esperado pelo Doom. */
++static void BeginDrawing(void) { }
++
++static void EndDrawing(void)
++{
++    if (!doom_cop_base || doom_backend_error)
++        return;
++
++    uint32_t next_frame = cop_present(doom_cop_base, doom_frame_count);
++    if (next_frame == UINT32_MAX)
++        doom_backend_fail("cop_present (fila/timeout)", COP_ERR_TIMEOUT);
++    else
++        doom_frame_count = next_frame;
++}
++
++/* WindowShouldClose e chamado uma vez no inicio de cada iteracao do jogo. */
++static bool WindowShouldClose(void)
++{
++    if (doom_backend_error)
++        return true;
++    if (!doom_input_ready)
++        return false;
++
++    (void)input_poll(&doom_input);
++    return (doom_input.keys & INPUT_QUIT) != 0;
++}
++
++static bool IsKeyDown(int key)
++{
++    switch (key) {
++    case KEY_W: return (doom_input.keys & INPUT_FORWARD) != 0;
++    case KEY_S: return (doom_input.keys & INPUT_BACKWARD) != 0;
++    case KEY_A: return (doom_input.keys & INPUT_LEFT) != 0;
++    case KEY_D: return (doom_input.keys & INPUT_RIGHT) != 0;
++    default: return false;
++    }
++}
++
++static Vector2 GetMouseDelta(void)
++{
++    return (Vector2){ (float)doom_input.mouse_dx, (float)doom_input.mouse_dy };
++}
++
++static bool IsMouseButtonPressed(int button)
++{
++    return button == MOUSE_LEFT_BUTTON &&
++           (doom_input.button_edges & INPUT_MOUSE_LEFT) != 0;
++}
++
++/* O backend mantem o placar no console serial enquanto a HUD nao e portada. */
++static void DrawScoreboard(int *enemies_killed)
++{
++    if (enemies_killed && *enemies_killed != doom_last_score) {
++        doom_last_score = *enemies_killed;
++        printf("Inimigos eliminados: %d\n", doom_last_score);
++        fflush(stdout);
++    }
++}
++
++static void GameOverMessage(void)
++{
++    printf("Game Over. Inimigos eliminados: %d\n", doom_last_score < 0 ? 0 : doom_last_score);
++}
++
++static void CloseSystem(void)
++{
++    if (doom_input_ready) {
++        input_close(&doom_input);
++        doom_input_ready = false;
++    }
++    if (doom_cop_base) {
++        (void)hps_close(doom_cop_base);
++        doom_cop_base = NULL;
++    }
++}
++
++#endif /* DOOM_COPROC_BACKEND_H */
+diff --git a/driver/doom/DEBUG/DEBUG.h b/driver/doom/DEBUG/DEBUG.h
+index 88013e9..d5aac0e 100644
+--- a/driver/doom/DEBUG/DEBUG.h
++++ b/driver/doom/DEBUG/DEBUG.h
+@@ -1,6 +1,7 @@
+ #ifndef _DEBUG_H_
+-#define _CONFIG_H_
++#define _DEBUG_H_
+ #include <raylib.h>
++#include <stdio.h>
+ 
+ #define screenWidth 800
+ #define screenHeight 600
+@@ -9,7 +10,7 @@
+ // DRAW SCOREBOARD
+ void DrawScoreboard(int* enemiesKilled) {
+     DrawFPS(10, 70);
+-    (TextFormat("%d", enemiesKilled), 10, 100, 20, PURPLE);
++    DrawText(TextFormat("%d", *enemiesKilled), 10, 100, 20, PURPLE);
+ }
+ 
+ // INITIALIZE SYSTEM
+diff --git a/driver/doom/Doom.c b/driver/doom/Doom.c
+index f207b83..025c106 100644
+--- a/driver/doom/Doom.c
++++ b/driver/doom/Doom.c
+@@ -1,6 +1,6 @@
+ #include <stdbool.h>
+ 
+-#include "doom/basis.h"
++#include "basis.h"
+ 
+ int main(void) {
+     bool close = false;
+diff --git a/driver/doom/PORTING.md b/driver/doom/PORTING.md
+new file mode 100644
+index 0000000..0362d20
+--- /dev/null
++++ b/driver/doom/PORTING.md
+@@ -0,0 +1,54 @@
++# Doom na DE1-SoC: primeira etapa do port
++
++Esta pasta adapta o raycaster original para o coprocessador grafico do projeto
++MI-Projeto-SD. O backend padrao e `COPROC/COPROC.h`; a aplicacao nao acessa
++registradores MMIO nem framebuffer diretamente.
++
++## Compilacao
++
++Na DE1-SoC, com o driver e a RTL passiva programados:
++
++```sh
++cd driver
++make doom
++sudo ./doom_game
++```
++
++O `sudo` pode ser necessario para `/dev/mem` e `/dev/input/event*`. Ajuste as
++permissoes/grupos do Linux embarcado conforme a configuracao da placa.
++
++No computador de desenvolvimento, os testes que nao precisam da placa sao:
++
++```sh
++make doom-check
++make doom-test
++```
++
++- `doom-check` verifica a sintaxe C da aplicacao e da camada de entrada.
++- `doom-test` testa os eventos W/S e o delta relativo do mouse, alem do
++  mapeamento de cores e retangulos para os comandos da API.
++
++Esses testes nao substituem a compilacao ARM nem a execucao fisica na DE1-SoC.
++
++## Backend e desenho
++
++- A resolucao usada e 320 x 240, conforme `cop_api.h`.
++- A paleta 0 recebe as cores do Doom e suas variantes sombreadas.
++- Cada coluna do raycaster e enviada como um unico `cop_draw_rect` de largura
++  1. As linhas da mira tambem usam retangulos preenchidos.
++- `EndDrawing` usa `cop_present`, que envia HALT e aguarda a troca de buffer.
++- W/S movimentam para frente/tras, A/D fazem deslocamento lateral, o mouse
++  gira a camera, botao esquerdo dispara e ESC encerra.
++- Nesta etapa, o placar e impresso no console serial; uma HUD VGA sera portada
++  depois de validar o desenho basico.
++
++Antes do Doom, recomenda-se executar o teste de regressao `estrelas` com o
++mesmo bitstream para confirmar que HPS, ponte Lightweight e coprocessador
++estao operacionais.
++
++## Limites desta etapa
++
++O port ainda nao implementa menu, pausa/reinicio, leitura do acelerometro,
++medicao formal de latencia/FPS ou os requisitos de mecanica do PBL03. A primeira
++validacao fisica deve confirmar inicializacao, paleta, desenho de colunas e
++sincronizacao de quadro antes dessas extensoes.
+diff --git a/driver/doom/basis.h b/driver/doom/basis.h
+index db6511a..0b57ef5 100644
+--- a/driver/doom/basis.h
++++ b/driver/doom/basis.h
+@@ -122,20 +122,18 @@ void UpdateShooting(Player* player);
+ // <FUNCTIONS>
+ 
+ // Quake implementation
+-float Q_rsqrt( float number ) {
+-	long i;
+-	float x2, y;
+-	const float threehalfs = 1.5F;
+-
+-	x2 = number * 0.5F;
+-	y  = number;
+-	i  = * ( long * ) &y;                       // evil floating point bit level hacking
+-	i  = 0x5f3759df - ( i >> 1 );               // what the fuck?
+-	y  = * ( float * ) &i;
+-	y  = y * ( threehalfs - ( x2 * y * y ) );   // 1st iteration
+-//	y  = y * ( threehalfs - ( x2 * y * y ) );   // 2nd iteration, this can be removed
+-
+-	return y;
++float Q_rsqrt(float number) {
++    uint32_t bits;
++    float x2 = number * 0.5F;
++    float y = number;
++    const float threehalfs = 1.5F;
++
++    /* memcpy evita aliasing estrito e funciona tanto em ARM32 quanto em host64. */
++    memcpy(&bits, &y, sizeof bits);
++    bits = 0x5f3759dfu - (bits >> 1);
++    memcpy(&y, &bits, sizeof y);
++    y = y * (threehalfs - (x2 * y * y));
++    return y;
+ }
+ 
+ // TODO CHANGES
+@@ -245,6 +243,7 @@ void UpdateEnemyHitted(Enemy* enemy) {
+ 
+ // CHECK IF PLAYER HIT AN ENEMY
+ void CheckBulletHit(Player *player) {
++    (void)player;
+     if (hittedEnemy == - 1) return;
+     UpdateEnemyHitted(&enemies[hittedEnemy]);
+     hittedEnemy = -1;
+@@ -263,13 +262,14 @@ void InitPlayer(Player *p) {
+     
+     // check collision
+     if (worldMap[(int)p->position.x][(int)p->position.y] != FREE_CELL) {
+-        TraceLog(LOG_ERROR, "Player Initialized on walls!");
+-        exit(1);
++        fprintf(stderr, "Doom: jogador inicializado dentro de uma parede.\n");
++        exit(EXIT_FAILURE);
+     }
+ }
+ 
+ // CHECK IF A KEY OF MOVEMENT IS PRESSED
+ void HandleMovementInput(Player *player, Vector2 *dir) {
++    (void)player;
+     dir->x = (IsKeyDown(KEY_W) - IsKeyDown(KEY_S)) * MOVE_SPEED;
+     dir->y = (IsKeyDown(KEY_D) - IsKeyDown(KEY_A)) * MOVE_SPEED;
+ }
+@@ -319,28 +319,19 @@ int GetActiveEnemyCount() {
+     return count;
+ }
+ 
+-// DRAW LINE USING DRAWPIXEL HORIZONTAL AND VERTICAL ONLY
++// DRAW HORIZONTAL/VERTICAL LINE AS ONE FILLED RECTANGLE
++/* O raycaster so precisa de linhas horizontais (mira) e verticais (colunas).
++ * Cada linha vira um unico retangulo preenchido no coprocessador, nunca uma
++ * sequencia de chamadas de desenho por pixel no ARM.
++ */
+ void MyDrawLine(int x0, int y0, int x1, int y1, Color color) {
+-    int temp;
+-    // Horizontal Line
+-    if (y0 == y1) {
+-        if (x0 > x1) {
+-            int temp = x0;
+-            x0 = x1;
+-            x1 = temp;
+-        }
+-        for (int x = x0; x <= x1; x++)
+-            DrawPixel(x, y0, color);
+-        return;
+-    }
+-    // Vertical Line (x0 == x1)
+-    if (y0 > y1) {
+-            int temp = y0;
+-            y0 = y1;
+-            y1 = temp;
+-    }
+-    for (int y = y0; y <= y1; y++)
+-        DrawPixel(x0, y, color);
++    if (x0 != x1 && y0 != y1)
++        return; /* este backend nao rasteriza linhas diagonais */
++
++    if (x0 > x1) { int temp = x0; x0 = x1; x1 = temp; }
++    if (y0 > y1) { int temp = y0; y0 = y1; y1 = temp; }
++
++    DrawRectangle(x0, y0, x1 - x0 + 1, y1 - y0 + 1, color);
+ }
+ 
+ void DrawCrosshair() {
+@@ -509,6 +500,9 @@ void DetermineWallColor(RayData *ray) {
+ void Render(Player *player) {
+     RayData ray;
+ 
++    /* O alvo de tiro deve pertencer a este quadro, nao ao quadro anterior. */
++    hittedEnemy = -1;
++
+     double rayDirX, rayDirY;
+     BeginDrawing();
+     ClearBackground(BLACK);
+diff --git a/driver/doom/build.sh b/driver/doom/build.sh
+old mode 100644
+new mode 100755
+index 1c6caff..f17e849
+--- a/driver/doom/build.sh
++++ b/driver/doom/build.sh
+@@ -1,62 +1,11 @@
+ #!/usr/bin/env bash
+ set -euo pipefail
+ 
+-not_de1soc() {
+-    # 1. Verify Device Tree
+-    if [ -f /proc/device-tree/model ]; then
+-        MODEL=$(tr -d '\0' < /proc/device-tree/model)
+-        echo "Device Tree Model: $MODEL" >&2  # Debug
+-        case "$MODEL" in
+-            *"DE1-SoC"* | *"DE1-SOC"* | *"DE1-Soc"* | *"Terasic DE1"*)
+-                return 0  # É uma DE1-SoC
+-                ;;
+-        esac
+-    fi
+-
+-    # 2. Verify CPU (ARM Cortex-A9)
+-    if [ -f /proc/cpuinfo ]; then
+-        CPU_INFO=$(grep -e "Hardware" -e "model name" -e "CPU part" /proc/cpuinfo)
+-        echo "CPU Info: $CPU_INFO" >&2  # Debug
+-        if echo "$CPU_INFO" | grep -qi "ARMv7" && \
+-           echo "$CPU_INFO" | grep -qi "Cortex-A9"; then
+-            return 0  # ARM Cortex-A9 found
+-        fi
+-    fi
+-
+-    # 3. Verify peripherics (FPGA / GPIOs)
+-    if [ -e /dev/fpga0 ] || [ -e /sys/class/fpga/fpga0 ]; then
+-        echo "FPGA device detected." >&2  # Debug
+-        return 0
+-    fi
+-
+-    # 4. Verify environment variables
+-    if [ -f /etc/DE1-SoC.conf ] || [ -n "$(find /sys -name '*altera*' | head -n 1)" ]; then
+-        return 0
+-    fi
+-
+-    # not a DE1-SoC
+-    return 1
+-}
+-
+-not_de1soc_result=0
+-not_de1soc || not_de1soc_result=$? 
+-
+-fix_debug_define() {
+-  local file="$1"
+-  sed -i -E "s|^#define +DEBUG +[01]|#define DEBUG $not_de1soc_result|" "$file"
+-}
+-
+-fix_debug_define "config.h"
+-
+-# --- COMPILATION --------------------------------------------------
+-if [ "$not_de1soc_result" -eq 0 ]; then
+-    echo "**DE1-SOC**"
+-    params="-O3 -lm -std=c99"
+-else
+-    echo "**COMPUTER**"
+-    params="-lraylib -lGL -lm -lpthread -ldl -lrt -lX11 -std=c99"
+-fi
+-
+-gcc Doom.c -o mini_doom $params
+-
+-echo "==> Build concluído: ./mini_doom"
+\ No newline at end of file
++# O Makefile do driver conhece a API Assembly, input.c e as dependencias
++# comuns ao projeto. Execute este script dentro de driver/ ou de qualquer pasta.
++SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++DRIVER_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
++cd "$DRIVER_DIR"
++make doom
++
++echo "==> Build concluido: ${DRIVER_DIR}/doom_game"
+diff --git a/driver/doom/config.h b/driver/doom/config.h
+index 9709484..77a14e6 100644
+--- a/driver/doom/config.h
++++ b/driver/doom/config.h
+@@ -1,25 +1,23 @@
+ #ifndef _CONFIG_H_
+ #define _CONFIG_H_
+ 
+-/*
+-Necessary Implementations:
+-Macros: RED, GREEN, BLUE, WHITE, BLACK, 
+-Macros: PURPLE, YELLOW, screenHeight, screenWidth, PI
+-Structs: Vector2{x, y}, Color{r, g, b}
+-Functions: DrawScoreboard, InitSystem, GameOverMessage, CloseSystem
+-Functions: GetMouseDelta, WindowShouldClose, DrawPixel, BeginDrawing
+-Functions: EndDrawing, IsKeyDown, ClearBackground
+-*/
+-#define DEBUG 1
+-// <DEPENDENCY>
+-#if DEBUG
++/* Backend padrao: coprocessador grafico da DE1-SoC.
++ * Para depuracao com Raylib, compile com -DDOOM_BACKEND=DOOM_BACKEND_RAYLIB.
++ */
++#define DOOM_BACKEND_COPROC 1
++#define DOOM_BACKEND_RAYLIB 2
++#ifndef DOOM_BACKEND
++#define DOOM_BACKEND DOOM_BACKEND_COPROC
++#endif
++
++#if DOOM_BACKEND == DOOM_BACKEND_COPROC
++    #include "COPROC/COPROC.h"
++#elif DOOM_BACKEND == DOOM_BACKEND_RAYLIB
+     #include "DEBUG/DEBUG.h"
+ #else
+-    #include "DE1_SOC/DE1_SOC.h"
++    #error "DOOM_BACKEND invalido"
+ #endif
+ 
+-// </DEPENDENCY>
+-
+ //<CONSTANTS>  
+ #define MOVE_SPEED 0.1f
+ 
+diff --git a/driver/doom/tests/backend_test.c b/driver/doom/tests/backend_test.c
+new file mode 100644
+index 0000000..0957897
+--- /dev/null
++++ b/driver/doom/tests/backend_test.c
+@@ -0,0 +1,77 @@
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "COPROC/COPROC.h"
++
++static unsigned palette_writes;
++static unsigned rect_x0, rect_y0, rect_x1, rect_y1, rect_color;
++static unsigned clear_color;
++static unsigned frame_presents;
++
++void *hps_open(void) { return (void *)0x1; }
++int hps_close(void *base) { (void)base; return 0; }
++int cop_init(void *base) { (void)base; return COP_OK; }
++uint32_t cop_frame_count(void *base) { (void)base; return 3; }
++int cop_set_palette(void *base, uint32_t sel, uint32_t index, uint32_t rgb)
++{
++    (void)base;
++    assert(sel == 0 && index < DOOM_PAL_COUNT && rgb < 512);
++    ++palette_writes;
++    return COP_OK;
++}
++int cop_draw_rect(void *base, uint32_t x0, uint32_t y0,
++                  uint32_t x1, uint32_t y1, uint32_t color)
++{
++    (void)base;
++    rect_x0 = x0; rect_y0 = y0; rect_x1 = x1; rect_y1 = y1; rect_color = color;
++    return COP_OK;
++}
++int cop_clear_screen(void *base, uint32_t color)
++{
++    (void)base;
++    clear_color = color;
++    return COP_OK;
++}
++uint32_t cop_present(void *base, uint32_t previous)
++{
++    (void)base;
++    assert(previous == 3);
++    ++frame_presents;
++    return 4;
++}
++
++/* O backend nao deve depender de dispositivos reais neste teste host. */
++void input_init(input_t *in) { memset(in, 0, sizeof *in); }
++int input_open(input_t *in) { (void)in; return 0; }
++int input_poll(input_t *in) { (void)in; return 0; }
++void input_close(input_t *in) { (void)in; }
++
++int main(void)
++{
++    InitSystem();
++    assert(palette_writes == DOOM_PAL_COUNT);
++
++    DrawRectangle(10, 20, 1, 5, RED);
++    assert(rect_x0 == 10 && rect_y0 == 20 && rect_x1 == 10 && rect_y1 == 24);
++    assert(rect_color == COP_COLOR(0, DOOM_PAL_RED));
++
++    DrawRectangle(-2, 0, 4, 1, BLUE);
++    assert(rect_x0 == 0 && rect_x1 == 1 && rect_y0 == 0 && rect_y1 == 0);
++    assert(rect_color == COP_COLOR(0, DOOM_PAL_BLUE));
++
++    DrawRectangle(0, 0, 1, 1, (Color){115, 20, 27, 255});
++    assert(rect_color == COP_COLOR(0, DOOM_PAL_DARK_RED));
++
++    DrawRectangle(319, 239, 2, 2, WHITE);
++    assert(rect_x0 == 319 && rect_y0 == 239 && rect_x1 == 319 && rect_y1 == 239);
++
++    ClearBackground(BLACK);
++    assert(clear_color == COP_COLOR(0, DOOM_PAL_BLACK));
++    EndDrawing();
++    assert(frame_presents == 1);
++
++    CloseSystem();
++    puts("doom backend test: OK");
++    return 0;
++}
+diff --git a/driver/doom/tests/input_test.c b/driver/doom/tests/input_test.c
+new file mode 100644
+index 0000000..00aac9b
+--- /dev/null
++++ b/driver/doom/tests/input_test.c
+@@ -0,0 +1,63 @@
++#include <assert.h>
++#include <fcntl.h>
++#include <linux/input.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++
++#include "input.h"
++
++static void send_event(int fd, unsigned short type, unsigned short code, int value)
++{
++    struct input_event ev;
++    memset(&ev, 0, sizeof ev);
++    ev.type = type;
++    ev.code = code;
++    ev.value = value;
++    assert(write(fd, &ev, sizeof ev) == (ssize_t)sizeof ev);
++}
++
++int main(void)
++{
++    input_t in;
++    int keyboard[2];
++    int mouse[2];
++
++    input_init(&in);
++    assert(pipe(keyboard) == 0);
++    assert(pipe(mouse) == 0);
++    assert(fcntl(keyboard[0], F_SETFL, O_NONBLOCK) == 0);
++    assert(fcntl(mouse[0], F_SETFL, O_NONBLOCK) == 0);
++
++    in.kbd_fd[0] = keyboard[0];
++    in.n_kbd = 1;
++    in.mouse_fd[0] = mouse[0];
++    in.n_mouse = 1;
++
++    send_event(keyboard[1], EV_KEY, KEY_W, 1);
++    send_event(keyboard[1], EV_KEY, KEY_A, 1);
++    send_event(mouse[1], EV_REL, REL_X, 7);
++    send_event(mouse[1], EV_REL, REL_Y, -3);
++    send_event(mouse[1], EV_KEY, BTN_LEFT, 1);
++    (void)input_poll(&in);
++
++    assert(in.keys & INPUT_FORWARD);
++    assert(in.keys & INPUT_LEFT);
++    assert(in.mouse_dx == 7 && in.mouse_dy == -3);
++    assert(in.mouse_x == INPUT_SCREEN_W / 2 + 7);
++    assert(in.mouse_y == INPUT_SCREEN_H / 2 - 3);
++    assert(in.button_edges & INPUT_MOUSE_LEFT);
++
++    send_event(keyboard[1], EV_KEY, KEY_W, 0);
++    send_event(keyboard[1], EV_KEY, KEY_S, 1);
++    (void)input_poll(&in);
++    assert(!(in.keys & INPUT_FORWARD));
++    assert(in.keys & INPUT_BACKWARD);
++    assert(in.mouse_dx == 0 && in.mouse_dy == 0);
++
++    input_close(&in);
++    close(keyboard[1]);
++    close(mouse[1]);
++    puts("doom input test: OK");
++    return 0;
++}
+diff --git a/driver/include/input.h b/driver/include/input.h
+index 1e4dac4..399c095 100644
+--- a/driver/include/input.h
++++ b/driver/include/input.h
+@@ -2,9 +2,9 @@
+  * input.h - Teclado e mouse via evdev (/dev/input/eventN)
+  *
+  * O driver le os eventos no ARM (Linux) e entrega um estado simples ao jogo:
+- *   - teclas logicas: esquerda (seta ou A), direita (seta ou D),
+- *     acao (espaco ou enter), sair (ESC);
+- *   - mouse: posicao absoluta limitada a tela (0..319, 0..239) e botoes.
++ *   - teclas logicas: esquerda (seta ou A), direita (seta ou D), frente (W),
++ *     tras (S), acao (espaco ou enter), sair (ESC);
++ *   - mouse: posicao absoluta, delta relativo do ultimo poll e botoes.
+  * Cada tecla/botao tem NIVEL (esta pressionado agora) e BORDA (foi pressionado
+  * desde o ultimo input_poll). A borda e marcada por evento, entao um toque
+  * mais curto que um quadro nao se perde.
+@@ -24,8 +24,10 @@
+ enum {
+     INPUT_LEFT   = 1u << 0,
+     INPUT_RIGHT  = 1u << 1,
+-    INPUT_ACTION = 1u << 2,
+-    INPUT_QUIT   = 1u << 3
++    INPUT_ACTION   = 1u << 2,
++    INPUT_QUIT     = 1u << 3,
++    INPUT_FORWARD  = 1u << 4, /* W */
++    INPUT_BACKWARD = 1u << 5  /* S */
+ };
+ 
+ /* Botoes do mouse (campos buttons e button_edges) */
+@@ -46,6 +48,8 @@ typedef struct {
+     uint32_t button_edges;  /* bordas dos botoes durante o ultimo input_poll  */
+     int      mouse_x;       /* 0..INPUT_SCREEN_W-1                            */
+     int      mouse_y;       /* 0..INPUT_SCREEN_H-1                            */
++    int      mouse_dx;      /* deslocamento relativo acumulado no ultimo poll */
++    int      mouse_dy;      /* deslocamento relativo acumulado no ultimo poll */
+     int      mouse_gain;    /* multiplicador do deslocamento relativo (1)     */
+ 
+     uint32_t phys;          /* uso interno: teclas fisicas pressionadas       */
+diff --git a/driver/makefile b/driver/makefile
+index fe4958f..d961347 100644
+--- a/driver/makefile
++++ b/driver/makefile
+@@ -1,33 +1,62 @@
+-# Estrutura esperada (a do repositorio):
+-#   driver/Makefile
+-#   driver/include/   hps_0.h  hps_bridges.h  cop_api.h  input.h  acel.h  game.h  app.h
+-#   driver/src/       main.c  app.c  game.c  input.c  acel.c
+-#   driver/src/asm/   api.S
+-# Compile na propria DE1-SoC (gcc nativo) ou use CC=arm-linux-gnueabihf-gcc.
++# Driver do coprocessador grafico + aplicacoes executadas no HPS (ARM/Linux).
++# Na DE1-SoC: make e make doom. No PC, use um cross-compilador ARM.
+ 
+-CC      ?= gcc
+-CFLAGS  ?= -O2 -Wall -Wextra -std=gnu11
+-INC     := -Iinclude
++CC       ?= gcc
++CFLAGS   ?= -O2 -Wall -Wextra -std=gnu11
++LDFLAGS  ?= -no-pie
++LDLIBS   ?= -lrt
++INC      := -Iinclude
+ 
+-OBJ     := build/main.o build/app.o build/game.o build/input.o build/acel.o build/api.o
+-BIN     := estrelas
++# Aplicacao existente (estrelas), mantida como teste de regressao do driver.
++OBJ      := build/main.o build/app.o build/game.o build/input.o build/acel.o build/api.o
++BIN      := estrelas
++
++# Doom: usa a mesma API Assembly e a mesma camada evdev do driver.
++DOOM_OBJ := build/doom_main.o build/doom_input.o build/doom_api.o
++DOOM_BIN := doom_game
++
++.PHONY: all doom doom-check doom-test clean
+ 
+ all: $(BIN)
+ 
++doom: $(DOOM_BIN)
++
+ $(BIN): $(OBJ)
+-	$(CC) $(CFLAGS) -no-pie -o $@ $(OBJ) -lrt
++	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
++
++$(DOOM_BIN): $(DOOM_OBJ)
++	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(DOOM_OBJ) -lm $(LDLIBS)
+ 
+ build/%.o: src/%.c | build
+ 	$(CC) $(CFLAGS) $(INC) -c $< -o $@
+ 
+-# api.S usa #include, entao precisa do pre-processador (extensao .S maiuscula)
++# api.S usa o pre-processador do compilador C (extensao .S maiuscula).
+ build/api.o: src/asm/api.S | build
+ 	$(CC) $(INC) -c $< -o $@
+ 
++build/doom_main.o: doom/Doom.c doom/basis.h doom/config.h doom/COPROC/COPROC.h | build
++	$(CC) $(CFLAGS) $(INC) -Idoom -c $< -o $@
++
++build/doom_input.o: src/input.c include/input.h | build
++	$(CC) $(CFLAGS) $(INC) -c $< -o $@
++
++build/doom_api.o: src/asm/api.S include/hps_0.h | build
++	$(CC) $(INC) -c $< -o $@
++
++# Verifica a sintaxe C no computador de desenvolvimento sem tentar executar
++# MMIO ou montar o Assembly ARM com o compilador host.
++doom-check:
++	$(CC) $(CFLAGS) $(INC) -Idoom -fsyntax-only doom/Doom.c
++	$(CC) $(CFLAGS) $(INC) -fsyntax-only src/input.c
++
++doom-test: | build
++	$(CC) $(CFLAGS) $(INC) doom/tests/input_test.c src/input.c -o build/doom_input_test
++	./build/doom_input_test
++	$(CC) $(CFLAGS) -Wno-unused-function $(INC) -Idoom doom/tests/backend_test.c -o build/doom_backend_test
++	./build/doom_backend_test
++
+ build:
+ 	mkdir -p build
+ 
+ clean:
+-	rm -rf build $(BIN)
+-
+-.PHONY: all clean
+\ No newline at end of file
++	rm -rf build $(BIN) $(DOOM_BIN)
+diff --git a/driver/src/input.c b/driver/src/input.c
+index 3411a1d..abb5f09 100644
+--- a/driver/src/input.c
++++ b/driver/src/input.c
+@@ -16,7 +16,7 @@
+ /* ----------------------------------------------------------------------------
+  * Teclas fisicas -> bits internos -> teclas logicas
+  * -------------------------------------------------------------------------- */
+-enum { P_LEFT = 0, P_A, P_RIGHT, P_D, P_SPACE, P_ENTER, P_ESC };
++enum { P_LEFT = 0, P_A, P_RIGHT, P_D, P_SPACE, P_ENTER, P_ESC, P_W, P_S };
+ 
+ static int phys_bit(uint16_t code)
+ {
+@@ -28,6 +28,8 @@ static int phys_bit(uint16_t code)
+     case KEY_SPACE: return P_SPACE;
+     case KEY_ENTER: return P_ENTER;
+     case KEY_ESC:   return P_ESC;
++    case KEY_W:     return P_W;
++    case KEY_S:     return P_S;
+     default:        return -1;
+     }
+ }
+@@ -39,6 +41,8 @@ static uint32_t phys_to_keys(uint32_t p)
+     if (p & ((1u << P_RIGHT) | (1u << P_D)))     k |= INPUT_RIGHT;
+     if (p & ((1u << P_SPACE) | (1u << P_ENTER))) k |= INPUT_ACTION;
+     if (p & (1u << P_ESC))                       k |= INPUT_QUIT;
++    if (p & (1u << P_W))                         k |= INPUT_FORWARD;
++    if (p & (1u << P_S))                         k |= INPUT_BACKWARD;
+     return k;
+ }
+ 
+@@ -71,10 +75,15 @@ static void handle_event(input_t *in, const struct input_event *ev)
+                 in->key_edges |= phys_to_keys(1u << b);
+         }
+     } else if (ev->type == EV_REL) {
+-        if (ev->code == REL_X)
+-            in->mouse_x = clampi(in->mouse_x + ev->value * in->mouse_gain, 0, INPUT_SCREEN_W - 1);
+-        else if (ev->code == REL_Y)
+-            in->mouse_y = clampi(in->mouse_y + ev->value * in->mouse_gain, 0, INPUT_SCREEN_H - 1);
++        if (ev->code == REL_X) {
++            int delta = ev->value * in->mouse_gain;
++            in->mouse_dx += delta;
++            in->mouse_x = clampi(in->mouse_x + delta, 0, INPUT_SCREEN_W - 1);
++        } else if (ev->code == REL_Y) {
++            int delta = ev->value * in->mouse_gain;
++            in->mouse_dy += delta;
++            in->mouse_y = clampi(in->mouse_y + delta, 0, INPUT_SCREEN_H - 1);
++        }
+     }
+ }
+ 
+@@ -176,6 +185,8 @@ int input_poll(input_t *in)
+     int total = 0;
+     in->key_edges = 0;
+     in->button_edges = 0;
++    in->mouse_dx = 0;
++    in->mouse_dy = 0;
+     for (int i = 0; i < in->n_kbd; i++)   total += drain(in, &in->kbd_fd[i]);
+     for (int i = 0; i < in->n_mouse; i++) total += drain(in, &in->mouse_fd[i]);
+     in->keys = phys_to_keys(in->phys);

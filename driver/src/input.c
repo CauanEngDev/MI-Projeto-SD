@@ -16,7 +16,7 @@
 /* ----------------------------------------------------------------------------
  * Teclas fisicas -> bits internos -> teclas logicas
  * -------------------------------------------------------------------------- */
-enum { P_LEFT = 0, P_A, P_RIGHT, P_D, P_SPACE, P_ENTER, P_ESC };
+enum { P_LEFT = 0, P_A, P_RIGHT, P_D, P_SPACE, P_ENTER, P_ESC, P_W, P_S };
 
 static int phys_bit(uint16_t code)
 {
@@ -28,6 +28,8 @@ static int phys_bit(uint16_t code)
     case KEY_SPACE: return P_SPACE;
     case KEY_ENTER: return P_ENTER;
     case KEY_ESC:   return P_ESC;
+    case KEY_W:     return P_W;
+    case KEY_S:     return P_S;
     default:        return -1;
     }
 }
@@ -39,6 +41,8 @@ static uint32_t phys_to_keys(uint32_t p)
     if (p & ((1u << P_RIGHT) | (1u << P_D)))     k |= INPUT_RIGHT;
     if (p & ((1u << P_SPACE) | (1u << P_ENTER))) k |= INPUT_ACTION;
     if (p & (1u << P_ESC))                       k |= INPUT_QUIT;
+    if (p & (1u << P_W))                         k |= INPUT_FORWARD;
+    if (p & (1u << P_S))                         k |= INPUT_BACKWARD;
     return k;
 }
 
@@ -71,10 +75,15 @@ static void handle_event(input_t *in, const struct input_event *ev)
                 in->key_edges |= phys_to_keys(1u << b);
         }
     } else if (ev->type == EV_REL) {
-        if (ev->code == REL_X)
-            in->mouse_x = clampi(in->mouse_x + ev->value * in->mouse_gain, 0, INPUT_SCREEN_W - 1);
-        else if (ev->code == REL_Y)
-            in->mouse_y = clampi(in->mouse_y + ev->value * in->mouse_gain, 0, INPUT_SCREEN_H - 1);
+        if (ev->code == REL_X) {
+            int delta = ev->value * in->mouse_gain;
+            in->mouse_dx += delta;
+            in->mouse_x = clampi(in->mouse_x + delta, 0, INPUT_SCREEN_W - 1);
+        } else if (ev->code == REL_Y) {
+            int delta = ev->value * in->mouse_gain;
+            in->mouse_dy += delta;
+            in->mouse_y = clampi(in->mouse_y + delta, 0, INPUT_SCREEN_H - 1);
+        }
     }
 }
 
@@ -176,6 +185,8 @@ int input_poll(input_t *in)
     int total = 0;
     in->key_edges = 0;
     in->button_edges = 0;
+    in->mouse_dx = 0;
+    in->mouse_dy = 0;
     for (int i = 0; i < in->n_kbd; i++)   total += drain(in, &in->kbd_fd[i]);
     for (int i = 0; i < in->n_mouse; i++) total += drain(in, &in->mouse_fd[i]);
     in->keys = phys_to_keys(in->phys);

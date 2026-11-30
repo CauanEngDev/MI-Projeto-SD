@@ -2,9 +2,9 @@
  * input.h - Teclado e mouse via evdev (/dev/input/eventN)
  *
  * O driver le os eventos no ARM (Linux) e entrega um estado simples ao jogo:
- *   - teclas logicas: esquerda (seta ou A), direita (seta ou D),
- *     acao (espaco ou enter), sair (ESC);
- *   - mouse: posicao absoluta limitada a tela (0..319, 0..239) e botoes.
+ *   - teclas logicas: esquerda (seta ou A), direita (seta ou D), frente (W),
+ *     tras (S), acao (espaco ou enter), sair (ESC);
+ *   - mouse: posicao absoluta, delta relativo do ultimo poll e botoes.
  * Cada tecla/botao tem NIVEL (esta pressionado agora) e BORDA (foi pressionado
  * desde o ultimo input_poll). A borda e marcada por evento, entao um toque
  * mais curto que um quadro nao se perde.
@@ -24,8 +24,10 @@
 enum {
     INPUT_LEFT   = 1u << 0,
     INPUT_RIGHT  = 1u << 1,
-    INPUT_ACTION = 1u << 2,
-    INPUT_QUIT   = 1u << 3
+    INPUT_ACTION   = 1u << 2,
+    INPUT_QUIT     = 1u << 3,
+    INPUT_FORWARD  = 1u << 4, /* W */
+    INPUT_BACKWARD = 1u << 5  /* S */
 };
 
 /* Botoes do mouse (campos buttons e button_edges) */
@@ -46,6 +48,8 @@ typedef struct {
     uint32_t button_edges;  /* bordas dos botoes durante o ultimo input_poll  */
     int      mouse_x;       /* 0..INPUT_SCREEN_W-1                            */
     int      mouse_y;       /* 0..INPUT_SCREEN_H-1                            */
+    int      mouse_dx;      /* deslocamento relativo acumulado no ultimo poll */
+    int      mouse_dy;      /* deslocamento relativo acumulado no ultimo poll */
     int      mouse_gain;    /* multiplicador do deslocamento relativo (1)     */
 
     uint32_t phys;          /* uso interno: teclas fisicas pressionadas       */
