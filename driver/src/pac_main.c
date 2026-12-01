@@ -31,9 +31,14 @@ static void usage(const char *p)
 
 int main(int argc, char **argv)
 {
+<<<<<<< HEAD
     game_cfg_t cfg = { .tilt_sign_x = 1, .tilt_sign_y = 1 };
     const char *csv = NULL, *kbd = NULL, *mouse = NULL, *i2c = NULL;
     int use_tilt = 0;
+=======
+    pac_cfg_t cfg = { .max_frames = 0, .mouse_threshold = 0, .on_frame = NULL, .user = NULL };
+    const char *csv = NULL, *kbd = NULL, *mouse = NULL;
+>>>>>>> 6c1061ff7b0eaf3f262385d400209c7fa016e4e3
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--frames") && i + 1 < argc)      cfg.max_frames = atol(argv[++i]);

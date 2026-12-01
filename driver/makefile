@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Estrutura esperada (a do repositorio):
 #   driver/Makefile
 #   driver/include/   hps_0.h cop_api.h compat_linux.h input.h acel.h game.h app.h
@@ -15,30 +16,59 @@
 #         make assets     regenera os dados graficos a partir de assets/maze.txt
 #         make test       roda os testes de logica no host (precisa de gcc nativo)
 # Compile na propria DE1-SoC (gcc nativo) ou use CC=arm-linux-gnueabihf-gcc.
+=======
+# Compilacao do Pac-Man para Linux/DE1-SoC.
+# Na placa, use o gcc nativo. Para cross-compilacao, informe CC na chamada do make.
+>>>>>>> 6c1061ff7b0eaf3f262385d400209c7fa016e4e3
 
-CC      ?= gcc
-CFLAGS  ?= -O2 -Wall -Wextra -std=gnu11
-INC     := -Iinclude
+CC       ?= gcc
+CFLAGS   ?= -O2 -Wall -Wextra -std=gnu99
+CPPFLAGS += -Iinclude
+LDFLAGS  += -no-pie
+LDLIBS   += -lrt
 
+<<<<<<< HEAD
 COMMON  := build/input.o build/api.o
 EST_OBJ := build/main.o build/app.o build/game.o build/acel.o $(COMMON)
 PAC_OBJ := build/pac_main.o build/game_app.o build/game_render.o build/pac_game.o build/ghost.o build/levels.o \
            build/pac_core.o build/pac_input.o build/maze.o build/perf.o build/pac_assets_data.o build/acel.o $(COMMON)
+=======
+BIN      := pacman
+
+PAC_OBJS := \
+	build/pac_main.o \
+	build/pac_app.o \
+	build/pac_core.o \
+	build/pac_input.o \
+	build/pac_render.o \
+	build/pac_assets_data.o \
+	build/maze.o \
+	build/perf.o \
+	build/input.o \
+	build/api.o
+
+.PHONY: all clean
+>>>>>>> 6c1061ff7b0eaf3f262385d400209c7fa016e4e3
 
 all: estrelas pacman
 
+<<<<<<< HEAD
 estrelas: $(EST_OBJ)
 	$(CC) $(CFLAGS) -no-pie -o $@ $(EST_OBJ)
 
 pacman: $(PAC_OBJ)
 	$(CC) $(CFLAGS) -no-pie -o $@ $(PAC_OBJ)
+=======
+$(BIN): $(PAC_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+>>>>>>> 6c1061ff7b0eaf3f262385d400209c7fa016e4e3
 
 build/%.o: src/%.c | build
-	$(CC) $(CFLAGS) $(INC) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-# api.S usa #include, entao precisa do pre-processador (extensao .S maiuscula)
+# api.S usa o pre-processador do compilador C.
 build/api.o: src/asm/api.S | build
-	$(CC) $(INC) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 # Dados graficos gerados (arte provisoria). Os arquivos gerados ficam versionados.
 assets: assets/maze.txt tools/gen_pac_assets.py
@@ -51,9 +81,13 @@ test:
 	sh tests/run_host_tests.sh
 
 build:
-	mkdir -p build
+	mkdir -p $@
 
 clean:
+<<<<<<< HEAD
 	rm -rf build estrelas pacman
 
 .PHONY: all assets test clean
+=======
+	rm -rf build $(BIN)
+>>>>>>> 6c1061ff7b0eaf3f262385d400209c7fa016e4e3
