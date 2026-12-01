@@ -7,9 +7,9 @@
 #define PAC_MAZE_H          31
 #define PAC_TUNNEL_ROW      14
 #define PAC_N_COLORS        12
-#define PAC_N_TILES         42      /* padroes de tile (<= 256) */
+#define PAC_N_TILES         72      /* padroes de tile (<= 256) */
 #define PAC_N_WALL_TILES    21
-#define PAC_N_SPRITES       6      /* padroes de sprite 16x16 (linha a linha) */
+#define PAC_N_SPRITES       24      /* padroes de sprite 16x16 (linha a linha) */
 
 /* Indices da paleta 0 */
 #define PAC_C_BLACK         0
@@ -42,7 +42,32 @@ enum { PAC_CLS_NONE = 0, PAC_CLS_WALL = 1, PAC_CLS_PATH = 2,
  * esquerda e baixo vem do flip. Frame 0 = fechado, 1 = meio, 2 = aberto. */
 #define PAC_SPR_RIGHT0      0
 #define PAC_SPR_UP0         3
+/* Fantasmas: corpo = GHOST0 + 2*id + quadro (id 0 Blinky, 1 Pinky, 2 Inky, 3 Clyde);
+ * assustado = FRIGHT0 + 2*cor + quadro (cor 0 azul, 1 branco); olhos = EYES0 + direcao
+ * (0 direita, 1 baixo, 2 esquerda, 3 cima); rosto do assustado = FACE0 + cor. */
+#define PAC_SPR_GHOST0      6
+#define PAC_SPR_FRIGHT0     14
+#define PAC_SPR_EYES0       18
+#define PAC_SPR_FACE0       22
+#define PAC_TILE_LIFE       42
 
+/* Textos do jogo: ids de tile, um por caractere */
+#define PAC_TXT_READY_LEN 6
+extern const uint8_t pac_txt_ready[PAC_TXT_READY_LEN];
+#define PAC_TXT_GAMEOVER_LEN 9
+extern const uint8_t pac_txt_gameover[PAC_TXT_GAMEOVER_LEN];
+#define PAC_TXT_PAUSE_LEN 5
+extern const uint8_t pac_txt_pause[PAC_TXT_PAUSE_LEN];
+#define PAC_TXT_YOUWIN_LEN 7
+extern const uint8_t pac_txt_youwin[PAC_TXT_YOUWIN_LEN];
+#define PAC_TXT_TITLE_LEN 7
+extern const uint8_t pac_txt_title[PAC_TXT_TITLE_LEN];
+#define PAC_TXT_PRESS_LEN 11
+extern const uint8_t pac_txt_press[PAC_TXT_PRESS_LEN];
+#define PAC_TXT_LEVEL_LEN 5
+extern const uint8_t pac_txt_level[PAC_TXT_LEVEL_LEN];
+#define PAC_TXT_LIVES_LEN 5
+extern const uint8_t pac_txt_lives[PAC_TXT_LIVES_LEN];
 extern const uint16_t pac_palette[PAC_N_COLORS];                 /* RGB 9 bits */
 extern const uint8_t  pac_tiles[PAC_N_TILES][64];                /* indices de cor, linha a linha */
 extern const uint8_t  pac_tile_class[PAC_N_TILES];

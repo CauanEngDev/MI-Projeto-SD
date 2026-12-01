@@ -69,7 +69,36 @@ GLYPHS = {                                     # letras 5x7
     "E": ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
     "F": ["#####", "#....", "#....", "####.", "#....", "#....", "#...."],
     "P": ["####.", "#...#", "#...#", "####.", "#....", "#....", "#...."],
+    "A": [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+    "D": ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
+    "G": [".###.", "#...#", "#....", "#.###", "#...#", "#...#", ".###."],
+    "I": [".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."],
+    "L": ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
+    "M": ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
+    "N": ["#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#", "#...#"],
+    "T": ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
+    "U": ["#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+    "V": ["#...#", "#...#", "#...#", "#...#", "#...#", ".#.#.", "..#.."],
+    "W": ["#...#", "#...#", "#...#", "#.#.#", "#.#.#", "##.##", "#...#"],
+    "Y": ["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."],
+    "!": ["..#..", "..#..", "..#..", "..#..", "..#..", ".....", "..#.."],
+    "-": [".....", ".....", ".....", "#####", ".....", ".....", "....."],
 }
+
+C_RED, C_PINK, C_CYAN, C_ORANGE, C_FRIGHT = 7, 8, 9, 10, 11
+GHOST_COLORS = [C_RED, C_PINK, C_CYAN, C_ORANGE]
+
+# Textos do jogo: (nome, texto, cor). Viram tiles de 8x8; o jogo so grava os ids no mapa.
+TEXTS = [
+    ("ready",    "READY!",      C_YELLOW),
+    ("gameover", "GAME OVER",   C_RED),
+    ("pause",    "PAUSE",       C_WHITE),
+    ("youwin",   "YOU WIN",     C_YELLOW),
+    ("title",    "PAC-MAN",     C_YELLOW),
+    ("press",    "PRESS ENTER", C_WHITE),
+    ("level",    "LEVEL",       C_WHITE),
+    ("lives",    "LIVES",       C_WHITE),
+]
 
 
 # ----------------------------------------------------------------------------
@@ -163,12 +192,24 @@ def build_digit(d):
     return t
 
 
-def build_letter(ch):
+def build_letter(ch, color=None):
+    color = C_WHITE if color is None else color
     t = blank_tile()
     for y, row in enumerate(GLYPHS[ch]):
         for x, c in enumerate(row):
             if c == "#":
-                t[y * 8 + x + 1] = C_WHITE
+                t[y * 8 + x + 1] = color
+    return t
+
+
+def build_life():
+    """Icone de vida: Pac-Man de 8x8 com a boca para a direita."""
+    t = blank_tile()
+    for y in range(8):
+        for x in range(8):
+            dx, dy = x - 3.5, y - 3.5
+            if dx * dx + dy * dy <= 3.6 ** 2 and not (dx > 0.2 and abs(dy) <= dx * 0.8):
+                t[y * 8 + x] = C_YELLOW
     return t
 
 
@@ -225,6 +266,45 @@ def build_pac(up, frame):
     return lin
 
 
+def build_ghost(color, frame):
+    """Corpo de fantasma 16x16: cupula, laterais retas e barra de baixo ondulada (2 quadros)."""
+    lin = [0] * 256
+    for y in range(1, 15):
+        for x in range(1, 15):
+            inside = ((x - 7.5) ** 2 + (y - 7.5) ** 2 <= 7.0 ** 2) if y <= 7 else True
+            if inside and y == 14:
+                inside = ((x + 2 * frame) // 2) % 2 == 0
+            if inside:
+                lin[y * 16 + x] = color
+    return lin
+
+
+def build_eyes(d):
+    """Olhos 16x16 olhando para a direcao d (0 direita, 1 baixo, 2 esquerda, 3 cima)."""
+    lin = [0] * 256
+    pup = {0: (1, 1), 1: (1, 2), 2: (0, 1), 3: (1, 0)}[d]
+    for ex in (3, 9):
+        for y in range(4, 8):
+            for x in range(ex, ex + 3):
+                lin[y * 16 + x] = C_WHITE
+        for y in range(2):
+            for x in range(2):
+                lin[(4 + pup[1] + y) * 16 + ex + pup[0] + x] = C_WALL
+    return lin
+
+
+def build_face(color):
+    """Rosto do fantasma assustado: dois olhos e boca em zigue-zague."""
+    lin = [0] * 256
+    for ex in (4, 10):
+        for y in (5, 6):
+            for x in (ex, ex + 1):
+                lin[y * 16 + x] = color
+    for x in range(3, 13):
+        lin[(10 if x % 2 else 11) * 16 + x] = color
+    return lin
+
+
 # ----------------------------------------------------------------------------
 # Montagem dos dados
 # ----------------------------------------------------------------------------
@@ -263,12 +343,34 @@ def build_all(rows):
                 tilemap[y][x] = T_ENERGIZER
             elif c == "-":
                 tilemap[y][x] = T_DOOR
+    # tiles extras (depois das paredes, para nao mudar os ids ja existentes)
+    life_id = len(tiles); tiles.append(build_life()); classes.append(CLS_NONE)
+    text_cache, texts = {}, []
+    for name, string, color in TEXTS:
+        ids = []
+        for ch in string:
+            if ch == " ":
+                ids.append(T_BLANK)
+            elif ch.isdigit() and color == C_WHITE:
+                ids.append(T_DIGIT0 + int(ch))
+            elif ch in LETTERS and color == C_WHITE:
+                ids.append(T_LETTER0 + LETTERS.index(ch))
+            else:
+                if (ch, color) not in text_cache:
+                    text_cache[(ch, color)] = len(tiles); tiles.append(build_letter(ch, color)); classes.append(CLS_NONE)
+                ids.append(text_cache[(ch, color)])
+        texts.append((name, ids))
     if len(tiles) > 256:
         raise SystemExit(f"{len(tiles)} tiles: passa do limite de 256 da Tile Pattern RAM")
 
+    # padroes de sprite: Pac-Man (0..5), corpos (6..13), assustado (14..17), olhos (18..21), rosto (22..23)
     sprites = [build_pac(False, f) for f in range(3)] + [build_pac(True, f) for f in range(3)]
+    sprites += [build_ghost(c, f) for c in GHOST_COLORS for f in range(2)]
+    sprites += [build_ghost(c, f) for c in (C_FRIGHT, C_WHITE) for f in range(2)]
+    sprites += [build_eyes(d) for d in range(4)]
+    sprites += [build_face(C_DOT), build_face(C_RED)]
     palette = [(r << 6) | (g << 3) | b for _, (r, g, b) in PALETTE]
-    return tiles, classes, tilemap, sprites, palette
+    return tiles, classes, tilemap, sprites, palette, dict(life=life_id, texts=texts, n_walls=len(wall_ids))
 
 
 # ----------------------------------------------------------------------------
@@ -284,8 +386,9 @@ def c_array_2d(name, ctype, data, per_line):
     return "\n".join(out)
 
 
-def write_outputs(out_dir, tiles, classes, tilemap, sprites, palette):
-    n_tiles, n_walls = len(tiles), len(tiles) - T_WALL0
+def write_outputs(out_dir, tiles, classes, tilemap, sprites, palette, extra):
+    n_tiles, n_walls = len(tiles), extra["n_walls"]
+    text_decls = "\n".join(f"#define PAC_TXT_{n.upper()}_LEN {len(ids)}\nextern const uint8_t pac_txt_{n}[PAC_TXT_{n.upper()}_LEN];" for n, ids in extra["texts"])
     h = f"""/* GERADO por gen_pac_assets.py - nao edite. Arte PROVISORIA. */
 #ifndef PAC_ASSETS_H
 #define PAC_ASSETS_H
@@ -330,7 +433,17 @@ enum {{ PAC_CLS_NONE = {CLS_NONE}, PAC_CLS_WALL = {CLS_WALL}, PAC_CLS_PATH = {CL
  * esquerda e baixo vem do flip. Frame 0 = fechado, 1 = meio, 2 = aberto. */
 #define PAC_SPR_RIGHT0      0
 #define PAC_SPR_UP0         3
+/* Fantasmas: corpo = GHOST0 + 2*id + quadro (id 0 Blinky, 1 Pinky, 2 Inky, 3 Clyde);
+ * assustado = FRIGHT0 + 2*cor + quadro (cor 0 azul, 1 branco); olhos = EYES0 + direcao
+ * (0 direita, 1 baixo, 2 esquerda, 3 cima); rosto do assustado = FACE0 + cor. */
+#define PAC_SPR_GHOST0      6
+#define PAC_SPR_FRIGHT0     14
+#define PAC_SPR_EYES0       18
+#define PAC_SPR_FACE0       22
+#define PAC_TILE_LIFE       {extra['life']}
 
+/* Textos do jogo: ids de tile, um por caractere */
+{text_decls}
 extern const uint16_t pac_palette[PAC_N_COLORS];                 /* RGB 9 bits */
 extern const uint8_t  pac_tiles[PAC_N_TILES][64];                /* indices de cor, linha a linha */
 extern const uint8_t  pac_tile_class[PAC_N_TILES];
@@ -346,6 +459,9 @@ extern const uint8_t  pac_sprites[PAC_N_SPRITES][256];           /* 16x16 linha 
          "const uint8_t pac_tile_class[PAC_N_TILES] = { " + ", ".join(str(v) for v in classes) + " };", '',
          c_array_2d("pac_maze_tilemap", "uint8_t", tilemap, 28), '',
          c_array_2d("pac_sprites", "uint8_t", sprites, 16), '']
+    for n, ids in extra["texts"]:
+        c.append(f"const uint8_t pac_txt_{n}[PAC_TXT_{n.upper()}_LEN] = {{ " + ", ".join(str(v) for v in ids) + " };")
+    c.append('')
     open(f"{out_dir}/pac_assets.h", "w", encoding="utf-8").write(h)
     open(f"{out_dir}/pac_assets_data.c", "w", encoding="utf-8").write("\n".join(c))
 
@@ -378,23 +494,55 @@ def preview(path, rows, tiles, tilemap, sprites, palette):
     img.save(path)
 
 
+def sheet(path, tiles, sprites, palette, extra):
+    """Imagem com todos os padroes de sprite e os textos do jogo (conferencia visual da arte)."""
+    from PIL import Image
+    def rgb(v):
+        return tuple(int(((v >> sh) & 7) * 255 / 7) for sh in (6, 3, 0))
+    Z = 3
+    img = Image.new("RGB", (16 * 12 * Z + 20, 16 * 3 * Z + 8 * 12 * Z + 30), (40, 40, 40))
+    px = img.load()
+    for i, spr in enumerate(sprites):
+        ox, oy = 10 + (i % 12) * 16 * Z, 10 + (i // 12) * 16 * Z
+        for y in range(16):
+            for x in range(16):
+                c = spr[y * 16 + x]
+                col = rgb(palette[c]) if c else (0, 0, 0)
+                for dy in range(Z):
+                    for dx in range(Z):
+                        px[ox + x * Z + dx, oy + y * Z + dy] = col
+    oy = 10 + 3 * 16 * Z + 10
+    for ti, (name, ids) in enumerate(extra["texts"]):
+        for ci, t in enumerate(ids):
+            for y in range(8):
+                for x in range(8):
+                    col = rgb(palette[tiles[t][y * 8 + x]])
+                    for dy in range(Z):
+                        for dx in range(Z):
+                            px[10 + ci * 8 * Z + x * Z + dx, oy + ti * 10 * Z + y * Z + dy] = col
+    img.save(path)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--maze", default="maze.txt")
     ap.add_argument("--out-dir", default=".")
     ap.add_argument("--preview")
+    ap.add_argument("--sheet")
     a = ap.parse_args()
     rows = load_maze(a.maze)
     errs = validate_maze(rows)
     if errs:
         print("labirinto invalido:", *errs, sep="\n  - ")
         sys.exit(1)
-    tiles, classes, tilemap, sprites, palette = build_all(rows)
-    write_outputs(a.out_dir, tiles, classes, tilemap, sprites, palette)
+    tiles, classes, tilemap, sprites, palette, extra = build_all(rows)
+    write_outputs(a.out_dir, tiles, classes, tilemap, sprites, palette, extra)
+    if a.sheet:
+        sheet(a.sheet, tiles, sprites, palette, extra)
     if a.preview:
         preview(a.preview, rows, tiles, tilemap, sprites, palette)
     print(f"ok: labirinto {W}x{H} validado (240 pontos, 4 energizers, simetrico, conectado); "
-          f"{len(tiles)} tiles ({len(tiles) - T_WALL0} de parede), {len(sprites)} padroes de sprite; "
+          f"{len(tiles)} tiles ({extra['n_walls']} de parede), {len(sprites)} padroes de sprite; "
           f"gravado em {a.out_dir}/pac_assets.h e pac_assets_data.c")
 
 
