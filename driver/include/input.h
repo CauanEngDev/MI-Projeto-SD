@@ -27,7 +27,8 @@ enum {
     INPUT_ACTION = 1u << 2,
     INPUT_QUIT   = 1u << 3,
     INPUT_UP     = 1u << 4,
-    INPUT_DOWN   = 1u << 5
+    INPUT_DOWN   = 1u << 5,
+    INPUT_PAUSE  = 1u << 6
 };
 
 /* Botoes do mouse (campos buttons e button_edges) */
@@ -49,8 +50,11 @@ typedef struct {
     int      mouse_x;       /* 0..INPUT_SCREEN_W-1                            */
     int      mouse_y;       /* 0..INPUT_SCREEN_H-1                            */
     int      mouse_gain;    /* multiplicador do deslocamento relativo (1)     */
-    int      mouse_dx, mouse_dy; /* deslocamento relativo acumulado no poll */
-    double   event_time;    /* timestamp monotônico do evento mais antigo, em s */
+    int      mouse_dx;      /* deslocamento do mouse no ultimo input_poll     */
+    int      mouse_dy;      /* (sem limitar a tela; ja multiplicado pelo ganho) */
+    double   event_time;    /* instante (s, CLOCK_REALTIME) do evento de teclado
+                               ou mouse mais antigo do ultimo input_poll;
+                               0 se nao houve evento. Base da medicao de latencia. */
 
     uint32_t phys;          /* uso interno: teclas fisicas pressionadas       */
 } input_t;

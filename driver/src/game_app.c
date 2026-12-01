@@ -6,6 +6,7 @@
 #include "game_render.h"
 #include "pac_game.h"
 #include "pac_input.h"
+#include "input.h"
 
 int game_app_run(void *base, input_t *in, perf_t *perf, const game_cfg_t *cfg)
 {
