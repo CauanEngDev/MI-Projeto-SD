@@ -24,7 +24,8 @@ enum {
     P_UP,
     P_DOWN,
     P_W,
-    P_S
+    P_S,
+    P_PAUSE
 };
 
 static int phys_bit(uint16_t code)
@@ -45,6 +46,7 @@ static int phys_bit(uint16_t code)
     case KEY_SPACE: return P_SPACE;
     case KEY_ENTER: return P_ENTER;
     case KEY_ESC:   return P_ESC;
+    case KEY_P:     return P_PAUSE;
 
     default:
         return -1;
@@ -72,6 +74,9 @@ static uint32_t phys_to_keys(uint32_t p)
 
     if (p & (1u << P_ESC))
         k |= INPUT_QUIT;
+
+    if (p & (1u << P_PAUSE))
+        k |= INPUT_PAUSE;
 
     return k;
 }

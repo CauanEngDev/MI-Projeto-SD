@@ -295,7 +295,7 @@ cop_init:
 .type cop_push, %function
 cop_push:
     LDR     R3, =POLL_TIMEOUT
-.Lcp_wait:
+.Lcp_wait:  
     LDR     R2, [R0, #REG_STATUS]
     TST     R2, #ST_FULL
     BEQ     .Lcp_write              @ FULL = 0: tem espaco

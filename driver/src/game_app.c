@@ -50,19 +50,44 @@ int game_app_run(void *base, input_t *in, perf_t *perf, const game_cfg_t *cfg)
             break;
 
         case SCR_PLAY: {
-            if (quit) { view.screen = SCR_MENU; break; }
-            if (pause) { view.screen = SCR_PAUSE; break; }
+            if (quit) {
+                view.screen = SCR_MENU;
+                break;
+            }
+
+            if (pause) {
+                view.screen = SCR_PAUSE;
+                break;
+            }
+
             dir_t want = pac_input_dir(&intent, in, PAC_MOUSE_THRESH);
-            if (cfg->acel && cfg->acel->is_open) {                   /* inclinacao: controle extra, sem mudar as regras */
+
+            if (cfg->acel && cfg->acel->is_open) {
                 int32_t ax = 0, ay = 0, az = 0;
+
                 if (acel_read(cfg->acel, &ax, &ay, &az) == ACEL_OK) {
-                    dir_t td = pac_tilt_dir(&tilt, ax * (cfg->tilt_sign_x < 0 ? -1 : 1), ay * (cfg->tilt_sign_y < 0 ? -1 : 1));
-                    if (want == DIR_NONE) want = td;
+                    dir_t td = pac_tilt_dir(
+                        &tilt,
+                        ax * (cfg->tilt_sign_x < 0 ? -1 : 1),
+                        ay * (cfg->tilt_sign_y < 0 ? -1 : 1)
+                    );
+
+                    if (want == DIR_NONE)
+                        want = td;
                 }
             }
-            for (int s = 0; s < steps; s++) pg_step(&game, want);
-            if (perf) perf_add_steps(perf, steps);
-            if (game.state == PG_GAME_OVER || game.state == PG_WON) { view.screen = SCR_OVER; over_hold = GAME_OVER_HOLD; }
+
+            for (int s = 0; s < steps; s++)
+                pg_step(&game, want);
+
+            if (perf)
+                perf_add_steps(perf, steps);
+
+            if (game.state == PG_GAME_OVER || game.state == PG_WON) {
+                view.screen = SCR_OVER;
+                over_hold = GAME_OVER_HOLD;
+            }
+
             break;
         }
 

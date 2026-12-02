@@ -52,6 +52,12 @@ int main(int argc, char **argv)
     /* Ponte lightweight e coprocessador */
     void *base = hps_open();
     if (!base) { fprintf(stderr, "hps_open falhou (precisa de root para acessar /dev/mem)\n"); return 1; }
+    volatile uint32_t *regs = (volatile uint32_t *)base;
+
+    printf("CMD:    0x%08X\n", regs[0]);
+    printf("STATUS: 0x%08X\n", regs[1]);
+    printf("CTRL:   0x%08X\n", regs[2]);
+    printf("ID:     0x%08X\n", regs[3]);
     int rc = cop_init(base);
     if (rc == -1)      fprintf(stderr, "ID do coprocessador diferente de 0xC0DE0001: confira a ponte e o bitstream\n");
     else if (rc == -2) fprintf(stderr, "o coprocessador nao ficou pronto (PLL do VGA nao travou?)\n");
