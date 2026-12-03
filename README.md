@@ -226,11 +226,11 @@ O quadro só é considerado concluído quando o contador muda.
 
 **Timeouts:** todas as esperas têm limite de tentativas (PLL não travada, VBlank ausente, FIFO cheia, motor sem concluir, contador parado). `cop_present()` devolve `0xFFFFFFFF` em timeout.
 
-4.6 API do driver em Assembly ARM
+### 4.6 API do driver em Assembly ARM
 
 A API é declarada em driver/include/cop_api.h e implementada em driver/src/asm/api.S, em Assembly ARM de 32 bits para o Cortex-A9, seguindo a convenção de chamadas Linux EABI. Para a aplicação em C, cada função é uma chamada comum: o primeiro argumento é sempre o ponteiro devolvido por hps_open(), e o retorno indica sucesso ou o tipo de falha.
 
-4.6.1 Como ocorre a comunicação com o coprocessador
+#### 4.6.1 Como ocorre a comunicação com o coprocessador
 
 A comunicação começa em hps_open(). Ela abre /dev/mem com O_RDWR | O_SYNC e usa a chamada de sistema mmap2 para mapear 2 MB da região física 0xFF200000, onde fica a ponte Lightweight HPS-to-FPGA. As chamadas de sistema são feitas diretamente por SVC #0, com o número em R7 e os argumentos em R0 a R5. Como mmap2 conta o deslocamento em páginas de 4 KB, o valor passado é 0xFF200. O descritor é fechado logo após o mapeamento, pois a região continua válida, e hps_close() só precisa de munmap. A partir daí, o coprocessador passa a ser uma pequena região de memória: os quatro registradores CMD, STATUS, CTRL e ID ficam em endereços fixos a partir da base devolvida, e todo acesso a eles é uma leitura ou escrita de 32 bits alinhada. Como o mapeamento foi aberto com O_SYNC, a região não é cacheável e os acessos chegam à FPGA na mesma ordem em que aparecem no código, o que é essencial para preservar a ordem dos comandos.
 
@@ -246,7 +246,7 @@ Depois que as palavras entram na FIFO, o HPS não participa mais da execução. 
 
 O caminho de dados é unidirecional. O HPS envia instruções e parâmetros, e o hardware devolve apenas STATUS e ID, sem leitura de pixels, de atributos de sprites ou do estado do jogo.
 
-4.6.2 Decisões tomadas na construção da API
+#### 4.6.2 Decisões tomadas na construção da API
 Decisão	Motivo
 Implementar a API em Assembly ARM, com assinatura em C (cop_api.h)	Atende à exigência do enunciado. A convenção EABI permite que a aplicação em C chame as rotinas diretamente, e o Assembly dá controle exato sobre cada acesso à memória mapeada.
 Fazer as chamadas de sistema (open, mmap2, munmap, close) diretamente por SVC #0, sem passar pela libc	Mantém api.S independente e dá visibilidade total do mapeamento da ponte.
