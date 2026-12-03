@@ -4,7 +4,7 @@
 
 Jogo Pac-Man em linguagem C, executado no processador ARM (HPS) da DE1-SoC sob Linux, que desenha toda a cena por meio de um driver em Assembly ARM e do coprocessador gráfico programável implementado na FPGA (Problemas 1 e 2). A saída é VGA e o controle é feito por teclado, mouse e acelerômetro.
 
-> O relatório técnico do coprocessador (Problema 2: ISA, datapath, motores de background/sprites/polígonos, simulações e síntese) foi mantido em [`docs/README_Problema2.md`](docs/README_Problema2.md). Este documento trata do Problema 3 e referencia o anterior quando necessário.
+> O relatório técnico do coprocessador (Problema 2: ISA, datapath, motores de background/sprites/polígonos, simulações e síntese) foi mantido em [`docs/README_Problema2.md`](docs/README.md). Este documento trata do Problema 3 e referencia o anterior quando necessário.
 
 ## Sumário
 
