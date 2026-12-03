@@ -228,53 +228,74 @@ O quadro só é considerado concluído quando o contador muda.
 
 ### 4.6 API do driver em Assembly ARM
 
-A API é declarada em driver/include/cop_api.h e implementada em driver/src/asm/api.S, em Assembly ARM de 32 bits para o Cortex-A9, seguindo a convenção de chamadas Linux EABI. Para a aplicação em C, cada função é uma chamada comum: o primeiro argumento é sempre o ponteiro devolvido por hps_open(), e o retorno indica sucesso ou o tipo de falha.
+A API é declarada em [`driver/include/cop_api.h`](driver/include/cop_api.h) e implementada em [`driver/src/asm/api.S`](driver/src/asm/api.S), em Assembly ARM de 32 bits para o Cortex-A9, seguindo a convenção de chamadas Linux EABI. Para a aplicação em C, cada função é uma chamada comum: o primeiro argumento é sempre o ponteiro devolvido por `hps_open()`, e o retorno indica sucesso ou o tipo de falha.
 
 #### 4.6.1 Como ocorre a comunicação com o coprocessador
 
-A comunicação começa em hps_open(). Ela abre /dev/mem com O_RDWR | O_SYNC e usa a chamada de sistema mmap2 para mapear 2 MB da região física 0xFF200000, onde fica a ponte Lightweight HPS-to-FPGA. As chamadas de sistema são feitas diretamente por SVC #0, com o número em R7 e os argumentos em R0 a R5. Como mmap2 conta o deslocamento em páginas de 4 KB, o valor passado é 0xFF200. O descritor é fechado logo após o mapeamento, pois a região continua válida, e hps_close() só precisa de munmap. A partir daí, o coprocessador passa a ser uma pequena região de memória: os quatro registradores CMD, STATUS, CTRL e ID ficam em endereços fixos a partir da base devolvida, e todo acesso a eles é uma leitura ou escrita de 32 bits alinhada. Como o mapeamento foi aberto com O_SYNC, a região não é cacheável e os acessos chegam à FPGA na mesma ordem em que aparecem no código, o que é essencial para preservar a ordem dos comandos.
+A comunicação começa em `hps_open()`. Ela abre `/dev/mem` com `O_RDWR | O_SYNC` e usa a chamada de sistema `mmap2` para mapear 2 MB da região física `0xFF200000`, onde fica a ponte Lightweight HPS-to-FPGA. As chamadas de sistema são feitas diretamente por `SVC #0`, com o número em `R7` e os argumentos em `R0` a `R5`. Como `mmap2` conta o deslocamento em páginas de 4 KB, o valor passado é `0xFF200`. O descritor é fechado logo após o mapeamento, pois a região continua válida, e `hps_close()` só precisa de `munmap`. A partir daí, o coprocessador passa a ser uma pequena região de memória: os quatro registradores `CMD`, `STATUS`, `CTRL` e `ID` ficam em endereços fixos a partir da base devolvida, e todo acesso a eles é uma leitura ou escrita de 32 bits alinhada. Como o mapeamento foi aberto com `O_SYNC`, a região não é cacheável e os acessos chegam à FPGA na mesma ordem em que aparecem no código, o que é essencial para preservar a ordem dos comandos.
 
-Em seguida, cop_init() prepara o hardware. Ela lê o registrador ID e compara com 0xC0DE0001, para garantir que o bitstream carregado é o do coprocessador. Depois escreve SOFT_RESET em CTRL, o que reinicia a FIFO, a unidade de busca, o banco de registradores e os motores, e zera FRAME_COUNT, OVERFLOW e ERROR. Por fim, consulta STATUS repetidamente até que PLL_LOCKED esteja em 1 e INIT_BUSY em 0, isto é, até que o vídeo esteja estável e as memórias de camadas tenham sido zeradas.
+Em seguida, `cop_init()` prepara o hardware. Ela lê o registrador `ID` e compara com `0xC0DE0001`, para garantir que o bitstream carregado é o do coprocessador. Depois escreve `SOFT_RESET` em `CTRL`, o que reinicia a FIFO, a unidade de busca, o banco de registradores e os motores, e zera `FRAME_COUNT`, `OVERFLOW` e `ERROR`. Por fim, consulta `STATUS` repetidamente até que `PLL_LOCKED` esteja em 1 e `INIT_BUSY` em 0, isto é, até que o vídeo esteja estável e as memórias de camadas tenham sido zeradas.
 
-Com o hardware pronto, o envio de comandos acontece por cop_push(), a única rotina que escreve em CMD. Ela lê STATUS e só escreve a palavra de 32 bits quando o bit FULL está em 0. Se a fila continuar cheia, repete a leitura até esgotar o limite de tentativas (POLL_TIMEOUT, da ordem de 1 a 2 segundos, já que cada leitura pela ponte leva cerca de 1 µs) e devolve -1. Essa verificação é feita por software porque o escravo Avalon não usa waitrequest: uma escrita com a fila cheia seria descartada em silêncio e apenas levantaria a flag OVERFLOW.
+Com o hardware pronto, o envio de comandos acontece por `cop_push()`, a única rotina que escreve em `CMD`. Ela lê `STATUS` e só escreve a palavra de 32 bits quando o bit `FULL` está em 0. Se a fila continuar cheia, repete a leitura até esgotar o limite de tentativas (`POLL_TIMEOUT`, da ordem de 1 a 2 segundos, já que cada leitura pela ponte leva cerca de 1 µs) e devolve `-1`. Essa verificação é feita por software porque o escravo Avalon não usa `waitrequest`: uma escrita com a fila cheia seria descartada em silêncio e apenas levantaria a flag `OVERFLOW`.
 
-As demais funções da API são construtores de instrução. O coprocessador não recebe operandos dentro da instrução: nas operações gráficas do formato G (SET_SPRITE_POS, SET_TILEMAP, SET_PALETTE, WRITE_TILE_DATA e outras), os valores precisam estar antes nos registradores Ra e Rb do banco de registradores do coprocessador, e as primitivas DRAW_RECT e DRAW_TRI leem seus vértices e sua cor dos registradores dedicados 37 a 43. Por isso, cada chamada em C se transforma em uma pequena sequência de palavras. Por exemplo, cop_set_sprite_pos() primeiro carrega X e Y em dois registradores de rascunho, usando instruções PASS, LSL e ADD do formato A, e só depois envia a instrução SET_SPRITE_POS, que aponta para esses registradores. Como a ULA é combinacional e escreve o resultado no mesmo ciclo em que a instrução sai da fila, a instrução seguinte já enxerga o valor carregado, sem necessidade de esperas intermediárias.
+As demais funções da API são construtores de instrução. O coprocessador não recebe operandos dentro da instrução: nas operações gráficas do formato G (`SET_SPRITE_POS`, `SET_TILEMAP`, `SET_PALETTE`, `WRITE_TILE_DATA` e outras), os valores precisam estar antes nos registradores `Ra` e `Rb` do banco de registradores do coprocessador, e as primitivas `DRAW_RECT` e `DRAW_TRI` leem seus vértices e sua cor dos registradores dedicados 37 a 43. Por isso, cada chamada em C se transforma em uma pequena sequência de palavras. Por exemplo, `cop_set_sprite_pos()` primeiro carrega X e Y em dois registradores de rascunho, usando instruções `PASS`, `LSL` e `ADD` do formato A, e só depois envia a instrução `SET_SPRITE_POS`, que aponta para esses registradores. Como a ULA é combinacional e escreve o resultado no mesmo ciclo em que a instrução sai da fila, a instrução seguinte já enxerga o valor carregado, sem necessidade de esperas intermediárias.
 
-O imediato do formato A tem apenas 12 bits (0 a 4095), então a rotina load_imm escolhe a sequência conforme o tamanho do valor: um PASS para valores de até 12 bits, PASS, LSL 12 e ADD para valores de até 24 bits, e cinco palavras para valores de 32 bits. As palavras são montadas por três auxiliares: emit_alu_imm (formato A, com opcode, indicador de imediato, registradores e imediato), emit_g (formato G, com opcode e índices de Ra e Rb) e emit_n (instruções sem operandos, como DRAW_BG, DRAW_SPRITES e HALT). Todas terminam em cop_push(), de modo que cada palavra respeita a capacidade da fila.
+O imediato do formato A tem apenas 12 bits (0 a 4095), então a rotina `load_imm` escolhe a sequência conforme o tamanho do valor: um `PASS` para valores de até 12 bits, `PASS`, `LSL 12` e `ADD` para valores de até 24 bits, e cinco palavras para valores de 32 bits. As palavras são montadas por três auxiliares: `emit_alu_imm` (formato A, com opcode, indicador de imediato, registradores e imediato), `emit_g` (formato G, com opcode e índices de `Ra` e `Rb`) e `emit_n` (instruções sem operandos, como `DRAW_BG`, `DRAW_SPRITES` e `HALT`). Todas terminam em `cop_push()`, de modo que cada palavra respeita a capacidade da fila.
 
-Depois que as palavras entram na FIFO, o HPS não participa mais da execução. A unidade de busca passiva consome as instruções na ordem, executa as de um ciclo imediatamente e mantém as bloqueantes (DRAW_BG, DRAW_SPRITES, DRAW_RECT, DRAW_TRI) na cabeça da fila até o motor correspondente sinalizar que terminou. O driver só volta a olhar o hardware para sincronizar e verificar erros. Ao final do quadro, cop_present() envia HALT e chama cop_wait_frame(), que lê STATUS até o campo FRAME_COUNT (bits 31 a 16) mudar, o que indica que o VBlank chegou e os buffers foram trocados. cop_has_error() lê STATUS uma vez por quadro e testa ERROR e OVERFLOW. cop_wait_idle() aguarda EMPTY = 1 e WAITING = 0, isto é, fila vazia e último motor concluído (se o último comando for HALT, isso só ocorre depois do próximo VBlank).
+Depois que as palavras entram na FIFO, o HPS não participa mais da execução. A unidade de busca passiva consome as instruções na ordem, executa as de um ciclo imediatamente e mantém as bloqueantes (`DRAW_BG`, `DRAW_SPRITES`, `DRAW_RECT`, `DRAW_TRI`) na cabeça da fila até o motor correspondente sinalizar que terminou. O driver só volta a olhar o hardware para sincronizar e verificar erros. Ao final do quadro, `cop_present()` envia `HALT` e chama `cop_wait_frame()`, que lê `STATUS` até o campo `FRAME_COUNT` (bits 31 a 16) mudar, o que indica que o VBlank chegou e os buffers foram trocados. `cop_has_error()` lê `STATUS` uma vez por quadro e testa `ERROR` e `OVERFLOW`. `cop_wait_idle()` aguarda `EMPTY = 1` e `WAITING = 0`, isto é, fila vazia e último motor concluído (se o último comando for `HALT`, isso só ocorre depois do próximo VBlank).
 
-O caminho de dados é unidirecional. O HPS envia instruções e parâmetros, e o hardware devolve apenas STATUS e ID, sem leitura de pixels, de atributos de sprites ou do estado do jogo.
+O caminho de dados é unidirecional. O HPS envia instruções e parâmetros, e o hardware devolve apenas `STATUS` e `ID`, sem leitura de pixels, de atributos de sprites ou do estado do jogo.
 
 #### 4.6.2 Decisões tomadas na construção da API
-Decisão	Motivo
-Implementar a API em Assembly ARM, com assinatura em C (cop_api.h)	Atende à exigência do enunciado. A convenção EABI permite que a aplicação em C chame as rotinas diretamente, e o Assembly dá controle exato sobre cada acesso à memória mapeada.
-Fazer as chamadas de sistema (open, mmap2, munmap, close) diretamente por SVC #0, sem passar pela libc	Mantém api.S independente e dá visibilidade total do mapeamento da ponte.
-Abrir /dev/mem com O_SYNC	A região fica não cacheável, de modo que leituras e escritas chegam ao hardware na ordem do código.
-Fechar o descritor logo após o mmap2	O mapeamento permanece válido após o close, então hps_close() só precisa de munmap.
-Receber a base da ponte como primeiro argumento de todas as funções	O driver não guarda estado global sobre o mapeamento, o que facilita testes e deixa o fluxo explícito.
-Verificar FULL em software dentro de cop_push()	O escravo Avalon não usa waitrequest, e uma escrita com a fila cheia seria perdida.
-Concentrar toda escrita em CMD em uma única rotina (cop_push)	Garante que nenhuma instrução ignore o controle de fila e simplifica o tratamento de timeout.
-Manter instruções de tamanho fixo de 32 bits, com operandos carregados antes nos registradores do coprocessador	É o formato da ISA do Problema 2: o hardware não recebe operandos dentro da instrução. Evita criar novos formatos e mantém a compatibilidade.
-Usar PASS, LSL e ADD para compor valores maiores que 12 bits (load_imm)	O imediato do formato A é de 12 bits, e a sequência mais curta possível é escolhida conforme o valor.
-Aproveitar que a ULA é combinacional	O valor carregado fica visível na instrução seguinte, sem esperas ou NOPs entre o carregamento e o uso.
-Separar três auxiliares de codificação (emit_alu_imm, emit_g, emit_n) e uma rotina de carga (load_imm)	Cada formato da ISA é montado em um só lugar, e as funções públicas se reduzem a combinar essas peças.
-Validar os argumentos antes de enviar qualquer palavra e retornar -3	Parâmetros fora da faixa (por exemplo X ≥ 320 ou Y ≥ 240) fariam o hardware ativar ERROR, que só é limpo com reset. Validando antes, a fila nunca recebe uma sequência parcial.
-Usar códigos de retorno distintos (0, -1, -2, -3) e 0xFFFFFFFF em cop_present()	Permite à aplicação distinguir fila cheia, hardware ausente ou sem resposta, e argumento inválido. 0xFFFFFFFF não colide com um contador de 16 bits.
-Propagar o erro de cop_push() por macros (CHK, LOADREG, LOADCONST)	Uma falha no meio de uma sequência interrompe a função e devolve o erro, em vez de continuar enviando comandos.
-Limitar todas as esperas por número de tentativas	O ARM nunca fica bloqueado se o vídeo, a PLL ou a fila deixarem de responder.
-Tratar ERROR e OVERFLOW de formas diferentes	OVERFLOW é limpo por cop_clear_flags(). ERROR indica opcode inválido ou comando rejeitado e só sai com o SOFT_RESET feito por cop_init().
-Separar cop_has_error() (consulta, uma vez por quadro) de cop_wait_idle() e cop_wait_frame() (espera)	A aplicação decide quando bloquear e quando apenas verificar.
-Fechar o quadro em cop_present() (HALT mais espera do FRAME_COUNT) e não dentro de cada função de desenho	A renderização fica separada da sincronização, e o laço principal controla o ritmo do jogo.
-Funções públicas do núcleo como rotinas folha, usando apenas R0 a R3 e retornando com BX LR	Dispensa PUSH e POP. Os auxiliares internos mantêm a base em R4 e preservam R5 a R11.
-Converter sprites 16×16 por uma função em C (cop_sprite16_to_ram)	O hardware monta cada sprite com quatro blocos 8×8 em ordem fixa, e a conversão da imagem linha a linha fica fora do Assembly.
-4.6.3 Referência das funções
 
-Códigos de retorno: 0 = sucesso; -1 = tempo esgotado (fila cheia ou hardware sem resposta); -3 = argumento fora da faixa (nada é enviado). cop_init() devolve 0, -1 (ID incorreto) ou -2 (PLL ou inicialização não concluídas). cop_present() e cop_wait_frame() devolvem o novo FRAME_COUNT ou 0xFFFFFFFF em timeout.
+| Decisão | Motivo |
+|---------|--------|
+| Implementar a API em Assembly ARM, com assinatura em C (`cop_api.h`) | Atende à exigência do enunciado. A convenção EABI permite que a aplicação em C chame as rotinas diretamente, e o Assembly dá controle exato sobre cada acesso à memória mapeada. |
+| Fazer as chamadas de sistema (`open`, `mmap2`, `munmap`, `close`) diretamente por `SVC #0`, sem passar pela libc | Mantém `api.S` independente e dá visibilidade total do mapeamento da ponte. |
+| Abrir `/dev/mem` com `O_SYNC` | A região fica não cacheável, de modo que leituras e escritas chegam ao hardware na ordem do código. |
+| Fechar o descritor logo após o `mmap2` | O mapeamento permanece válido após o `close`, então `hps_close()` só precisa de `munmap`. |
+| Receber a base da ponte como primeiro argumento de todas as funções | O driver não guarda estado global sobre o mapeamento, o que facilita testes e deixa o fluxo explícito. |
+| Verificar `FULL` em software dentro de `cop_push()` | O escravo Avalon não usa `waitrequest`, e uma escrita com a fila cheia seria perdida. |
+| Concentrar toda escrita em `CMD` em uma única rotina (`cop_push`) | Garante que nenhuma instrução ignore o controle de fila e simplifica o tratamento de timeout. |
+| Manter instruções de tamanho fixo de 32 bits, com operandos carregados antes nos registradores do coprocessador | É o formato da ISA do Problema 2: o hardware não recebe operandos dentro da instrução. Evita criar novos formatos e mantém a compatibilidade. |
+| Usar `PASS`, `LSL` e `ADD` para compor valores maiores que 12 bits (`load_imm`) | O imediato do formato A é de 12 bits, e a sequência mais curta possível é escolhida conforme o valor. |
+| Aproveitar que a ULA é combinacional | O valor carregado fica visível na instrução seguinte, sem esperas ou NOPs entre o carregamento e o uso. |
+| Separar três auxiliares de codificação (`emit_alu_imm`, `emit_g`, `emit_n`) e uma rotina de carga (`load_imm`) | Cada formato da ISA é montado em um só lugar, e as funções públicas se reduzem a combinar essas peças. |
+| Validar os argumentos antes de enviar qualquer palavra e retornar `-3` | Parâmetros fora da faixa (por exemplo X ≥ 320 ou Y ≥ 240) fariam o hardware ativar `ERROR`, que só é limpo com reset. Validando antes, a fila nunca recebe uma sequência parcial. |
+| Usar códigos de retorno distintos (`0`, `-1`, `-2`, `-3`) e `0xFFFFFFFF` em `cop_present()` | Permite à aplicação distinguir fila cheia, hardware ausente ou sem resposta, e argumento inválido. `0xFFFFFFFF` não colide com um contador de 16 bits. |
+| Propagar o erro de `cop_push()` por macros (`CHK`, `LOADREG`, `LOADCONST`) | Uma falha no meio de uma sequência interrompe a função e devolve o erro, em vez de continuar enviando comandos. |
+| Limitar todas as esperas por número de tentativas | O ARM nunca fica bloqueado se o vídeo, a PLL ou a fila deixarem de responder. |
+| Tratar `ERROR` e `OVERFLOW` de formas diferentes | `OVERFLOW` é limpo por `cop_clear_flags()`. `ERROR` indica opcode inválido ou comando rejeitado e só sai com o `SOFT_RESET` feito por `cop_init()`. |
+| Separar `cop_has_error()` (consulta, uma vez por quadro) de `cop_wait_idle()` e `cop_wait_frame()` (espera) | A aplicação decide quando bloquear e quando apenas verificar. |
+| Fechar o quadro em `cop_present()` (`HALT` mais espera do `FRAME_COUNT`) e não dentro de cada função de desenho | A renderização fica separada da sincronização, e o laço principal controla o ritmo do jogo. |
+| Funções públicas do núcleo como rotinas folha, usando apenas `R0` a `R3` e retornando com `BX LR` | Dispensa `PUSH` e `POP`. Os auxiliares internos mantêm a base em `R4` e preservam `R5` a `R11`. |
+| Converter sprites 16×16 por uma função em C (`cop_sprite16_to_ram`) | O hardware monta cada sprite com quatro blocos 8×8 em ordem fixa, e a conversão da imagem linha a linha fica fora do Assembly. |
 
-Limites do hardware: tela 320×240; tiles 8×8; mapa de 40×30 (1200 posições, pos = linha*40 + coluna); 256 padrões de tile; sprites 16×16, até 32; 64 padrões de sprite; 2 paletas de 256 cores (RGB de 9 bits).
+#### 4.6.3 Referência das funções
 
-(Mantém-se a tabela de funções já existente no README, abaixo deste parágrafo.)
+| Função | Parâmetros | Retorno e restrições |
+|--------|------------|----------------------|
+| `hps_open()` | — | Ponteiro virtual da ponte ou `NULL`. Abre `/dev/mem` (`O_RDWR\|O_SYNC`) e faz `mmap2` de 2 MB em `0xFF200000` |
+| `hps_close(base)` | base | `munmap` |
+| `cop_init(base)` | base | `0`, `-1`, `-2` |
+| `cop_push(base, palavra)` | palavra de 32 bits | `0` ou `-1` (timeout) |
+| `cop_status`, `cop_has_error`, `cop_clear_flags`, `cop_wait_idle` | base | Consulta e controle de `STATUS`/`CTRL` |
+| `cop_frame_count`, `cop_wait_frame(base, anterior)` | base, contador anterior | Contador atual ou erro |
+| `cop_set_palette(base, sel, indice, rgb)` / `cop_load_palette(...)` | `sel` 0..1 | Carga de paleta |
+| `cop_write_tile_data(base, id, px64)` | `id` < 256 | Carga de padrão de tile |
+| `cop_write_sprite_data(base, id, px256)` | `id` < 64 | Carga de padrão de sprite (use `cop_sprite16_to_ram`) |
+| `cop_set_tilemap(base, pos, pattern)` | `pos` < 1200 | Atualiza uma posição do mapa |
+| `cop_scroll_bg(base, x, y)` | `x` < 320, `y` < 240 | Deslocamento do fundo |
+| `cop_set_sprite_pos(base, id, x, y)` | `id` < 32, `x` < 512, `y` < 256 | `-3` se fora da faixa |
+| `cop_set_sprite_attr(base, id, attr)` | `id` < 32, `attr` < `0x8000` | Atributos (enable, prioridade, flips, paleta, padrão) |
+| `cop_draw_bg`, `cop_draw_sprites` | base | Desenho do fundo e dos sprites |
+| `cop_draw_rect`, `cop_draw_tri`, `cop_clear_screen` | coordenadas e cor | Primitivas; `cop_clear_screen` não cobre sprites |
+| `cop_halt(base)` | base | Fim do conjunto de comandos do quadro |
+| `cop_present(base, anterior)` | base, contador anterior | `HALT` + espera da troca; novo `FRAME_COUNT` ou `0xFFFFFFFF` |
+
+Códigos de retorno: `0` = sucesso; `-1` = tempo esgotado (fila cheia ou hardware sem resposta); `-3` = argumento fora da faixa (nada é enviado). `cop_init()` devolve `0`, `-1` (ID incorreto) ou `-2` (PLL ou inicialização não concluídas). `cop_present()` e `cop_wait_frame()` devolvem o novo `FRAME_COUNT` ou `0xFFFFFFFF` em timeout.
+
+Limites do hardware: tela 320×240; tiles 8×8; mapa de 40×30 (1200 posições, `pos = linha*40 + coluna`); 256 padrões de tile; sprites 16×16, até 32; 64 padrões de sprite; 2 paletas de 256 cores (RGB de 9 bits).
 
 ## 5. O jogo
 
@@ -456,7 +477,6 @@ Latência medida em 141 segundos com eventos de entrada (3622 quadros com entrad
 
 ## 11. Funcionalidades não atendidas e limitações
 
-- **Eliminação de agrupamentos:** o enunciado cita "eliminação de agrupamentos, conforme a proposta do problema de referência". No Pac-Man a mecânica equivalente é a coleta de pontos/energizers e a captura de fantasmas.
 - O desempenho não foi medido com carga de CPU concorrente.
 - Não há leitura de pixels ou de atributos de sprites a partir do hardware (limitação do protocolo atual).
 - Polígonos (`cop_draw_rect`, `cop_draw_tri`) fazem parte da API, mas a cena atual do jogo é composta por tiles e sprites.
