@@ -38,7 +38,7 @@ Jogo Pac-Man em linguagem C, executado no processador ARM (HPS) da DE1-SoC sob L
    - 8.2 [Cenários de teste](#82-cenários-de-teste)
 9. [Resultados e demonstração em hardware](#9-resultados-e-demonstração-em-hardware)
 10. [Análise de desempenho](#10-análise-de-desempenho)
-11. [Funcionalidades não atendidas e limitações](#11-funcionalidades-não-atendidas-e-limitações)
+11. [Limitações](#11-Limitações)
 12. [Estrutura do repositório](#12-estrutura-do-repositório)
 13. [Equipe e referências](#13-equipe-e-referências)
 
@@ -92,11 +92,11 @@ Restrições do enunciado respeitadas: a aplicação não acessa registradores d
 |----|-----------|-------------|
 | RNF01 | Lógica a pelo menos 30 atualizações/s | [Seção 10](#10-análise-de-desempenho) |
 | RNF02 | Resposta a comandos de entrada em no máximo 100 ms | [Seção 10](#10-análise-de-desempenho) |
-| RNF03 | Imagem estável, sem perda de sincronismo | Double buffering com troca no VBlank; [seção 9](#9-resultados-e-demonstração-em-hardware) |
+| RNF03 | Imagem estável, sem perda de sincronismo | Double buffering com troca no VBlank [seção 9](#9-resultados-e-demonstração-em-hardware) |
 | RNF04 | Execução no HPS sob Linux | [Seção 7](#7-instalação-compilação-e-execução) |
 | RNF05 | Acesso ao coprocessador exclusivamente via driver (MMIO) | Arquitetura em camadas ([seção 3](#3-arquitetura-de-software-e-decisões-de-projeto)) |
 | RNF06 | Sem bibliotecas gráficas de terceiros nem desenho por pixel na CPU | Arquitetura em camadas |
-| RNF07 | Compatibilidade com a ISA do Problema 2 | Nenhuma instrução nova foi criada; ver `docs/README_Problema2.md` |
+| RNF07 | Compatibilidade com a ISA do Problema 2 | Nenhuma instrução nova foi criada ver `docs/README_Problema2.md` |
 | RNF08 | Fluxo de compilação e instruções de reprodução documentados | [Seção 7](#7-instalação-compilação-e-execução) |
 | RNF09 | API documentada (funções, parâmetros, retornos, restrições) | [Seção 4.6](#46-api-do-driver-em-assembly-arm) |
 
@@ -128,14 +128,14 @@ Restrições do enunciado respeitadas: a aplicação não acessa registradores d
 
 | Decisão | Justificativa |
 |---------|---------------|
-| Driver em Assembly ARM com interface C (`cop_api.h`) | Exigência do enunciado; o Assembly controla diretamente os acessos MMIO e a convenção de chamadas EABI permite uso direto pela aplicação em C. |
+| Driver em Assembly ARM com interface C (`cop_api.h`) | Exigência do enunciado: o Assembly controla diretamente os acessos MMIO e a convenção de chamadas EABI permite uso direto pela aplicação em C. |
 | Comunicação por FIFO de comandos (busca passiva) | O HPS apenas enfileira instruções e o coprocessador as consome no seu ritmo, preservando a ordem dos comandos. |
 | Instruções de 32 bits de tamanho fixo, com operandos carregados antes em registradores (PASS, LSL, ADD) | Mantém o formato único da ISA mesmo quando uma operação precisa de vários parâmetros. |
-| Verificação de `FULL` por software antes de cada escrita | O escravo Avalon não usa `waitrequest`; escrever com a FIFO cheia descartaria a palavra e ativaria `OVERFLOW`. |
+| Verificação de `FULL` por software antes de cada escrita | O escravo Avalon não usa `waitrequest`. Escrever com a FIFO cheia descartaria a palavra e ativaria `OVERFLOW`. |
 | Validação de faixa na API, retornando `-3` sem enviar nada | Impede que parâmetros inválidos cheguem ao hardware e causem erro de execução. |
 | Double buffering com `HALT` e sincronização por `FRAME_COUNT` | Evita tearing e permite ao software saber quando um quadro foi apresentado. |
 | Atualização diferencial do mapa de tiles e dos sprites | Reduz o número de instruções enviadas pela ponte. O quadro é sempre redesenhado por completo (`DRAW_BG`, `DRAW_SPRITES`), pois o banco de trás guarda uma imagem anterior. |
-| Lógica separada da renderização | `pg_step()` não conhece o hardware; |
+| Lógica separada da renderização | `pg_step()` não conhece o hardware. |
 | Teclado e mouse via evdev (`/dev/input/eventN`) | Interface padrão do Linux, não bloqueante, sem bibliotecas de terceiros. |
 | Passos de lógica recuperados pelo `FRAME_COUNT` (`GAME_MAX_CATCHUP = 4`) | Mantém a lógica sincronizada com o vídeo e recupera atrasos sem congelar o jogo. |
 | Recursos gráficos gerados por script (`gen_pac_assets.py`) a partir de `assets/maze.txt` | Permite alterar o labirinto e a arte sem editar arrays de pixels manualmente. |
@@ -177,7 +177,7 @@ Restrições do enunciado respeitadas: a aplicação não acessa registradores d
 | 9–15 | — | Reservados |
 | 16–31 | `FRAME_COUNT` | Contador de trocas de buffer (16 bits, volta a 0 após 65535) |
 
-**`CTRL`:** bit 0 = `SOFT_RESET` (reinicia coprocessador, FIFO, unidade de busca, contador de quadros e flags; o reset fica ativo por 4 ciclos, `RESET_CICLOS = 4`); bit 1 = `CLEAR_FLAGS` (limpa `OVERFLOW`).
+**`CTRL`:** bit 0 = `SOFT_RESET` (reinicia coprocessador, FIFO, unidade de busca, contador de quadros e flags. O reset fica ativo por 4 ciclos, `RESET_CICLOS = 4`). Bit 1 = `CLEAR_FLAGS` (limpa `OVERFLOW`).
 
 ### 4.3 Envio de dados (HPS → FPGA)
 
@@ -196,7 +196,7 @@ Aplicação (C) → cop_api.h → api.S (codifica a ISA e executa MMIO)
 
 Uma chamada em C pode gerar várias palavras na FIFO. Por exemplo, `cop_set_sprite_pos()` carrega X e Y nos registradores e depois emite `SET_SPRITE_POS`.
 
-**`cop_push()`:** lê `STATUS`; se `FULL = 0`, escreve em `CMD`; caso contrário continua consultando até `POLL_TIMEOUT` (`0x00200000`) e retorna `-1`.
+**`cop_push()`:** lê `STATUS`. Se `FULL = 0`, escreve em `CMD`. Caso contrário continua consultando até `POLL_TIMEOUT` (`0x00200000`) e retorna `-1`.
 
 **Execução na FPGA:** a FIFO opera em modo show-ahead. Instruções de um ciclo são executadas e removidas no mesmo ciclo. Instruções bloqueantes (`DRAW_RECT`, `DRAW_TRI`, `DRAW_BG`, `DRAW_SPRITES`) permanecem na cabeça da fila até o motor sinalizar `engine_done`, preservando a ordem. `HALT` e `WAIT_VBLANK` sincronizam o fim do quadro com o VBlank.
 
@@ -205,15 +205,15 @@ Uma chamada em C pode gerar várias palavras na FIFO. Por exemplo, `cop_set_spri
 | Função | Comportamento |
 |--------|---------------|
 | `cop_status()` | Lê os 32 bits de `STATUS` |
-| `cop_has_error()` | Máscara de `ERROR` e `OVERFLOW`; diferente de zero se qualquer um estiver ativo. `ERROR` exige reinicialização |
-| `cop_wait_idle()` | Retorna sucesso apenas com `EMPTY = 1` e `WAITING = 0`; `-1` em timeout |
+| `cop_has_error()` | Máscara de `ERROR` e `OVERFLOW`. Diferente de zero se qualquer um estiver ativo. `ERROR` exige reinicialização |
+| `cop_wait_idle()` | Retorna sucesso apenas com `EMPTY = 1` e `WAITING = 0`. `-1` em timeout |
 | `cop_init()` | Confere `ID = 0xC0DE0001`, aplica `SOFT_RESET` e aguarda `PLL_LOCKED` e fim de `INIT_BUSY` |
 | `cop_frame_count()` | `STATUS >> 16` |
 | `cop_wait_frame()` | Consulta `STATUS` até `FRAME_COUNT` mudar |
 
-Na interface Avalon (`avalon_cmd_slave.v`) a leitura usa um registrador `readdata` com latência fixa de 1 ciclo (`readLatency = 1`): `STATUS` e `ID` retornam seus valores; `CMD` e `CTRL` retornam zero.
+Na interface Avalon (`avalon_cmd_slave.v`) a leitura usa um registrador `readdata` com latência fixa de 1 ciclo (`readLatency = 1`): `STATUS` e `ID` retornam seus valores. `CMD` e `CTRL` retornam zero.
 
-**Limitação:** não há leitura de pixels do framebuffer, de atributos de sprites nem do estado interno da partida. O fluxo de dados gráficos é unidirecional; a FPGA devolve apenas controle e sincronização.
+**Limitação:** não há leitura de pixels do framebuffer, de atributos de sprites nem do estado interno da partida. O fluxo de dados gráficos é unidirecional. 
 
 ### 4.5 Sincronização
 
@@ -289,9 +289,9 @@ O caminho de dados é unidirecional. O HPS envia instruções e parâmetros, e o
 | `cop_set_sprite_pos(base, id, x, y)` | `id` < 32, `x` < 512, `y` < 256 | `-3` se fora da faixa |
 | `cop_set_sprite_attr(base, id, attr)` | `id` < 32, `attr` < `0x8000` | Atributos (enable, prioridade, flips, paleta, padrão) |
 | `cop_draw_bg`, `cop_draw_sprites` | base | Desenho do fundo e dos sprites |
-| `cop_draw_rect`, `cop_draw_tri`, `cop_clear_screen` | coordenadas e cor | Primitivas; `cop_clear_screen` não cobre sprites |
+| `cop_draw_rect`, `cop_draw_tri`, `cop_clear_screen` | coordenadas e cor | Primitivas `cop_clear_screen` não cobre sprites |
 | `cop_halt(base)` | base | Fim do conjunto de comandos do quadro |
-| `cop_present(base, anterior)` | base, contador anterior | `HALT` + espera da troca; novo `FRAME_COUNT` ou `0xFFFFFFFF` |
+| `cop_present(base, anterior)` | base, contador anterior | `HALT` + espera da troca. Novo `FRAME_COUNT` ou `0xFFFFFFFF` |
 
 Códigos de retorno: `0` = sucesso; `-1` = tempo esgotado (fila cheia ou hardware sem resposta); `-3` = argumento fora da faixa (nada é enviado). `cop_init()` devolve `0`, `-1` (ID incorreto) ou `-2` (PLL ou inicialização não concluídas). `cop_present()` e `cop_wait_frame()` devolvem o novo `FRAME_COUNT` ou `0xFFFFFFFF` em timeout.
 
@@ -306,7 +306,7 @@ Limites do hardware: tela 320×240; tiles 8×8; mapa de 40×30 (1200 posições,
 ```
 MENU --Enter/Espaço/clique--> PLAY --P--> PAUSE --P--> PLAY
 PLAY --fim de jogo ou vitória--> OVER --Enter/Espaço/clique--> MENU
-ESC: no MENU sai do programa; nas demais telas volta ao MENU
+ESC: no MENU sai do programa, nas demais telas volta ao MENU
 ```
 
 **Estados da partida** (`pac_game.h`): `READY` → `PLAYING` → `GHOST_EATEN` / `DYING` → `LEVEL_DONE` → `GAME_OVER` / `WON`.
@@ -325,21 +325,21 @@ ESC: no MENU sai do programa; nas demais telas volta ao MENU
 | Enter / Espaço | Ação (iniciar, confirmar) |
 | P | Pausa |
 | ESC | Sair / voltar ao menu |
-| Mouse | Movimento acumulado até um limiar; o eixo dominante define a direção. Clique = ação |
+| Mouse | Movimento acumulado até um limiar, o eixo dominante define a direção. Clique = ação |
 | Acelerômetro (`--tilt`) | Inclinação da placa, com limiares de ativação e desativação |
 
-Com teclado e mouse simultâneos, o teclado tem prioridade; entre teclas, vale a pressionada mais recentemente.
+Com teclado e mouse simultâneos, o teclado tem prioridade. Entre teclas, vale a pressionada mais recentemente.
 
 ### 5.4 Renderização (`game_render.c`)
 
-- Tela lógica de 320×240 com mapa de 40×30 tiles; o labirinto ocupa as colunas 6 a 33 e as laterais mostram pontuação, fase, vidas e FPS.
+- Tela lógica de 320×240 com mapa de 40×30 tiles. O labirinto ocupa as colunas 6 a 33 e as laterais mostram pontuação, fase, vidas e FPS.
 - Sprites: 0 = Pac-Man, 1–4 = corpos dos fantasmas, 5–8 = olhos e rostos.
 - Sequência por quadro: mapa desejado → envio apenas das posições alteradas → paleta (piscar dos energizers) → `DRAW_BG` → sprites alterados → `DRAW_SPRITES`. O `HALT` fica em `cop_present()`, chamado pelo laço principal.
 - Carga inicial (`game_load_assets()`): paleta, padrões de tiles e sprites, atributos iniciais (todos desativados), deslocamento do cenário e mapa com tile vazio.
 
 ### 5.5 Ciclo de um quadro
 
-1. `input_poll()` lê teclado e mouse; opcionalmente `acel_read()`.
+1. `input_poll()` lê teclado e mouse, opcionalmente `acel_read()`.
 2. `pac_input_dir()` determina a direção.
 3. `pg_step()` atualiza a lógica (passos extras conforme `FRAME_COUNT`, até `GAME_MAX_CATCHUP = 4`).
 4. `game_render_frame()` prepara os comandos.
@@ -356,9 +356,9 @@ Com teclado e mouse simultâneos, o teclado tem prioridade; entre teclas, vale a
 | Processador | ARM Cortex-A9 (HPS) |
 | Sistema operacional | Linux embarcado |
 | Compilador | GCC nativo na placa ou `arm-linux-gnueabihf-gcc` |
-| Síntese | Quartus Prime; projeto `CoProcessador.qpf` |
+| Síntese | Quartus Prime, projeto `CoProcessador.qpf` |
 | Vídeo | VGA, 320×240 lógicos |
-| Entradas | Teclado e mouse USB; acelerômetro ADXL345 (I2C, endereço `0x53`, ±2 g, 100 Hz) |
+| Entradas | Teclado e mouse USB, acelerômetro ADXL345 (I2C, endereço `0x53`, ±2 g, 100 Hz) |
 | Ponte HPS–FPGA | H2F Lightweight, `0xFF200000` |
 
 ## 7. Instalação, compilação e execução
@@ -396,7 +396,7 @@ sudo ./pacman --frames N               # encerra após N quadros
 
 | Ferramenta | Função |
 |------------|--------|
-| `--perf` / `perf.c` | Mede FPS, passos de lógica, tempo de envio, espera do VBlank, latência de entrada e CPU; grava `pac_perf.csv` e imprime resumo com a checagem de 30 passos/s e 100 ms (P99) |
+| `--perf` / `perf.c` | Mede FPS, passos de lógica, tempo de envio, espera do VBlank, latência de entrada e CPU. Grava `pac_perf.csv` e imprime resumo com a checagem de 30 passos/s e 100 ms (P99) |
 | `tb/` | Testbenches Verilog do coprocessador (Problema 2) |
 | `gen_pac_assets.py` | Geração dos recursos gráficos |
 
@@ -404,13 +404,13 @@ sudo ./pacman --frames N               # encerra após N quadros
 
 | ID | Cenário | Procedimento | Resultado esperado |
 |----|---------|--------------|--------------------|
-| T1 | Inicialização (boot, driver e coprocessador) | Gravar `.sof`, executar `./pacman` | `hps_open()` e `cop_init()` retornam sucesso; menu na tela |
-| T2 | Partida completa | Jogar até concluir a fase, coletando pontos e capturando fantasmas | Pontuação atualizada; itens removidos do mapa |
+| T1 | Inicialização (boot, driver e coprocessador) | Gravar `.sof`, executar `./pacman` | `hps_open()` e `cop_init()` retornam sucesso, menu na tela |
+| T2 | Partida completa | Jogar até concluir a fase, coletando pontos e capturando fantasmas | Pontuação atualizada, itens removidos do mapa |
 | T3 | Pausa | Pressionar `P` em partida e novamente `P` | Jogo congela e retoma sem perda de estado |
 | T4 | Reinício | Voltar ao menu (`ESC`) e iniciar nova partida | Estado reiniciado |
 | T5 | Fim de jogo | Perder todas as vidas | Tela de fim com pontuação final |
-| T6 | Entradas simultâneas | Teclado, mouse e acelerômetro ao mesmo tempo | Teclado tem prioridade; sem travamentos |
-| T7 | Comandos inválidos | Argumentos fora de faixa na API (sprite 32, X 320, tile 256) | Retorno `-3`; nada enviado; `STATUS` sem `ERROR` |
+| T6 | Entradas simultâneas | Teclado, mouse e acelerômetro ao mesmo tempo | Teclado tem prioridade, sem travamentos |
+| T7 | Comandos inválidos | Argumentos fora de faixa na API (sprite 32, X 320, tile 256) | Retorno `-3`, nada enviado, `STATUS` sem `ERROR` |
 | T8 | Estabilidade de vídeo | Execução prolongada | Imagem estável, sem perda de sincronismo |
 | T9 | Latência e taxa de atualização | `./pacman --perf` | Resumo e CSV (ver seção 10) |
 
@@ -463,9 +463,9 @@ Latência medida em 141 segundos com eventos de entrada (3622 quadros com entrad
 
 **Gargalos e limitações**
 
-- A espera ativa mantém a CPU em 100 %; consome energia e disputa tempo com outros processos.
+- A espera ativa mantém a CPU em 100 %s.
 - A latência mínima é limitada a um quadro de vídeo pelo double buffering.
-- A ponte Lightweight é lenta para grandes volumes; a atualização diferencial de tiles e sprites mitiga isso, mas a carga inicial de recursos envia muitas palavras.
+- A ponte Lightweight é lenta para grandes volumes.
 - O driver depende do polling de `FULL` por software, pois o escravo Avalon não usa `waitrequest`.
 
 **Melhorias possíveis**
