@@ -475,7 +475,7 @@ Latência medida em 141 segundos com eventos de entrada (3622 quadros com entrad
 - Compactar o envio de dados (por exemplo, carga de padrões em bloco).
 - Expandir a leitura do hardware (framebuffer, atributos) para depuração.
 
-## 11. Funcionalidades não atendidas e limitações
+## 11. Limitações
 
 - O desempenho não foi medido com carga de CPU concorrente.
 - Não há leitura de pixels ou de atributos de sprites a partir do hardware (limitação do protocolo atual).
